@@ -1,0 +1,89 @@
+{
+  "expo": {
+    "name": "AquaSense",
+    "slug": "aquasense",
+    "scheme": "aquasense",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.quantumclk.aquasense",
+      "usesAppleSignIn": true
+    },
+    "android": {
+      "package": "com.quantumclk.aquasense",
+      "adaptiveIcon": {
+        "backgroundColor": "#0078C0",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-localization",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "AquaSense uses the camera to scan the QR code on your controller."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "aquasense-alerts",
+          "color": "#0078C0",
+          "enableRemoteNotifications": true
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "backgroundColor": "#EEF2F8",
+          "dark": {
+            "image": "./assets/splash-icon.png",
+            "backgroundColor": "#0B1222"
+          }
+        }
+      ],
+      "expo-font",
+      "@react-native-firebase/app",
+      "@react-native-firebase/auth",
+      "expo-apple-authentication",
+      "@react-native-google-signin/google-signin",
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "useFrameworks": "dynamic"
+          },
+          "android": {
+            "kotlinVersion": "2.4.0"
+          }
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "bbf66491-0cd5-4994-b141-52b7d0336398"
+      }
+    },
+    "owner": "pramod41s-team"
+  }
+}

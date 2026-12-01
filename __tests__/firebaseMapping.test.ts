@@ -1,0 +1,158 @@
+import {
+  authErrorCode,
+  claimUpdates,
+  commandOutcome,
+  functionsErrorCode,
+  parseConfig,
+  parseDeviceIds,
+  parseEvents,
+  parseInfo,
+  parsePublic,
+  parseSchedules,
+  parseState,
+  releaseUpdates,
+  withoutUndefined,
+} from '@/services/firebaseMapping';
+
+describe('parseState', () => {
+  it('reads a full state and fixes unknown enum values', () => {
+    const s = parseState({
+      levelPct: 64,
+      distanceCm: 70,
+      motorOn: true,
+      mode: 'RUNNING',
+      fault: 'BANANA',
+      lastStop: 'tank_full',
+      lastStart: 'schedule',
+      motorStartedAt: 1,
+      restEndsAt: null,
+      nodeOnline: true,
+      nodeBattMv: 3500,
+      nodeRssi: -80,
+      nodeSnr: 7,
+      wifiRssi: -60,
+      fw: '1.1.0',
+      updatedAt: 1000,
+    });
+    expect(s?.mode).toBe('RUNNING');
+    expect(s?.fault).toBe('none');
+    expect(s?.levelPct).toBe(64);
+  });
+
+  it('keeps an unknown level as null and needs updatedAt', () => {
+    expect(parseState({ levelPct: null, updatedAt: 5 })?.levelPct).toBeNull();
+    expect(parseState({ levelPct: 10 })).toBeNull();
+    expect(parseState(null)).toBeNull();
+  });
+});
+
+describe('parseInfo / parseConfig', () => {
+  it('needs a name and size, fills the rest', () => {
+    expect(parseInfo({ name: 'Home tank', tankLitres: 1000 })).toMatchObject({
+      name: 'Home tank',
+      tankLitres: 1000,
+      ownerUid: '',
+    });
+    expect(parseInfo({ tankLitres: 1000 })).toBeNull();
+  });
+
+  it('falls back to defaults for missing config fields', () => {
+    const c = parseConfig({ startPct: 25 });
+    expect(c?.startPct).toBe(25);
+    expect(c?.stopPct).toBe(95);
+    expect(parseConfig('nope')).toBeNull();
+  });
+});
+
+describe('parseSchedules / parseEvents / parseDeviceIds', () => {
+  it('turns the map into a list and skips bad entries', () => {
+    const list = parseSchedules({
+      a: { type: 'fill', enabled: true, days: [1, 2], time: '06:00', updatedAt: 9 },
+      b: { type: 'fill', enabled: true, days: [], time: '06:00' },
+      c: 'junk',
+    });
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: 'a', time: '06:00', updatedAt: 9 });
+  });
+
+  it('orders events newest first and drops unknown types', () => {
+    const ev = parseEvents({
+      x: { type: 'motor_on', at: 1, levelPct: 30, startReason: 'level_low' },
+      y: { type: 'motor_off', at: 2, levelPct: 95, ranSec: 600, stopReason: 'tank_full' },
+      z: { type: 'party', at: 3 },
+    });
+    expect(ev.map((e) => e.id)).toEqual(['y', 'x']);
+  });
+
+  it('lists only devices set to true', () => {
+    expect(parseDeviceIds({ 'AQS-B00000': true, 'AQS-A00000': true, 'AQS-C00000': false })).toEqual([
+      'AQS-A00000',
+      'AQS-B00000',
+    ]);
+  });
+});
+
+describe('commandOutcome', () => {
+  it('waits while pending, then maps the answer', () => {
+    expect(commandOutcome({ status: 'pending' })).toBeNull();
+    expect(commandOutcome({ status: 'done' })).toEqual({ status: 'done' });
+    expect(commandOutcome({ status: 'rejected', reason: 'tank_full' })).toEqual({
+      status: 'rejected',
+      reason: 'tank_full',
+    });
+    expect(commandOutcome({ status: 'rejected', reason: 'weird' })).toEqual({ status: 'rejected' });
+    expect(commandOutcome({ status: 'expired' })).toEqual({ status: 'timeout' });
+  });
+});
+
+describe('error codes', () => {
+  it('maps Firebase Auth codes to friendly ones', () => {
+    expect(authErrorCode('auth/account-exists-with-different-credential')).toBe('account_exists');
+    expect(authErrorCode('auth/invalid-credential')).toBe('wrong_password');
+    expect(authErrorCode('auth/network-request-failed')).toBe('network');
+    expect(authErrorCode('auth/requires-recent-login')).toBe('reauth_required');
+    expect(authErrorCode('auth/something-new')).toBe('unknown');
+    expect(authErrorCode(undefined)).toBe('unknown');
+  });
+
+  it('maps callable function codes', () => {
+    expect(functionsErrorCode('already-exists')).toBe('already_owned');
+    expect(functionsErrorCode('permission-denied')).toBe('invalid_code');
+    expect(functionsErrorCode('unavailable')).toBe('network');
+    expect(functionsErrorCode('internal')).toBe('unknown');
+  });
+
+  it('removes undefined values before writing', () => {
+    expect(withoutUndefined({ a: 1, b: undefined })).toEqual({ a: 1 });
+  });
+});
+
+describe('claim / release updates', () => {
+  it('reads the public flags safely', () => {
+    expect(parsePublic({ exists: true, claimed: false })).toEqual({ exists: true, claimed: false });
+    expect(parsePublic(null)).toEqual({ exists: false, claimed: false });
+    expect(parsePublic({ exists: 'yes' })).toEqual({ exists: false, claimed: false });
+  });
+
+  it('claims in one update with ownership, typed code, public flag and user link', () => {
+    const ts = { '.sv': 'timestamp' };
+    expect(claimUpdates('u1', 'AQS-0A1B2C', 'Abc12345', 'Home tank', 1000, ts)).toEqual({
+      'devices/AQS-0A1B2C/info/ownerUid': 'u1',
+      'devices/AQS-0A1B2C/info/name': 'Home tank',
+      'devices/AQS-0A1B2C/info/tankLitres': 1000,
+      'devices/AQS-0A1B2C/info/claimedAt': ts,
+      'devices/AQS-0A1B2C/claim/u1': 'Abc12345',
+      'devices/AQS-0A1B2C/public/claimed': true,
+      'users/u1/devices/AQS-0A1B2C': true,
+    });
+  });
+
+  it('releases ownership, link, schedules and history', () => {
+    const r = releaseUpdates('u1', 'AQS-0A1B2C');
+    expect(r['devices/AQS-0A1B2C/info/ownerUid']).toBeNull();
+    expect(r['devices/AQS-0A1B2C/public/claimed']).toBe(false);
+    expect(r['users/u1/devices/AQS-0A1B2C']).toBeNull();
+    expect(r['devices/AQS-0A1B2C/events']).toBeNull();
+    expect(Object.keys(r)).not.toContain('devices/AQS-0A1B2C/config');
+  });
+});

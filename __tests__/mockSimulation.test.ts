@@ -1,0 +1,230 @@
+import { istParts } from '@/lib/time';
+import {
+  applyCommand,
+  createWorld,
+  forceFault,
+  setDebugFlag,
+  setLevel,
+  tick,
+  writeSchedules,
+  type SimWorld,
+} from '@/services/mockSimulation';
+
+// Monday 2026-11-23 00:00 IST
+const T0 = Date.UTC(2026, 10, 22, 18, 30);
+
+function world(level = 50): SimWorld {
+  return createWorld({
+    deviceId: 'AQS-TEST01',
+    name: 'T',
+    tankLitres: 1000,
+    ownerUid: 'u',
+    now: T0,
+    initialLevel: level,
+  });
+}
+
+/** Advance in 1 s ticks; returns the new time. */
+function run(w: SimWorld, from: number, ms: number): number {
+  let t = from;
+  const end = from + ms;
+  while (t < end) {
+    t = Math.min(end, t + 1000);
+    tick(w, t);
+  }
+  return t;
+}
+
+/** Advance in 1 s ticks until `cond` holds (max `limitMs`); returns the new time. */
+function runUntil(w: SimWorld, from: number, cond: () => boolean, limitMs = 600_000): number {
+  let t = from;
+  while (!cond()) {
+    if (t - from > limitMs) throw new Error('condition never met');
+    t += 1000;
+    tick(w, t);
+  }
+  return t;
+}
+
+const types = (w: SimWorld) => w.events.map((e) => e.type);
+
+describe('mock controller state machine (section 13)', () => {
+  it('sanity: T0 is Monday midnight IST', () => {
+    expect(istParts(T0)).toMatchObject({ day: 1, minute: 0 });
+  });
+
+  it('boots in STARTUP_DELAY for 10 s then goes IDLE, logging device_boot', () => {
+    const w = world();
+    expect(w.published?.mode).toBe('STARTUP_DELAY');
+    let t = run(w, T0, 9000);
+    expect(w.live.mode).toBe('STARTUP_DELAY');
+    t = run(w, t, 1000);
+    expect(w.live.mode).toBe('IDLE');
+    expect(types(w)).toContain('device_boot');
+    expect(applyCommand(w, 'motor_on', t)?.status).toBe('done');
+  });
+
+  it('rejects motor_on during startup delay', () => {
+    const w = world();
+    expect(applyCommand(w, 'motor_on', T0 + 1000)).toEqual({
+      status: 'rejected',
+      reason: 'startup_delay',
+    });
+  });
+
+  it('drains ~1 % per 20 s with the motor off', () => {
+    const w = world(50);
+    run(w, T0, 200_000);
+    expect(w.live.levelPct).toBe(40);
+  });
+
+  it('auto-starts at ≤ startPct, stops at ≥ stopPct, rests minOff/10, then IDLE', () => {
+    const w = world(31);
+    let t = runUntil(w, T0, () => w.live.motorOn);
+    expect(w.live.levelPct).toBeLessThanOrEqual(30);
+    expect(w.live.lastStart).toBe('level_low');
+    const startedAt = t;
+    // fills ~1 % per 3 s: 30 → 95 takes ~195 s
+    t = runUntil(w, t, () => !w.live.motorOn);
+    expect((t - startedAt) / 1000).toBeGreaterThan(180);
+    expect((t - startedAt) / 1000).toBeLessThan(210);
+    expect(w.live.lastStop).toBe('tank_full');
+    expect(w.live.mode).toBe('RESTING');
+    expect(applyCommand(w, 'motor_on', t)?.reason).toBe('tank_full');
+    setLevel(w, 50, t);
+    expect(applyCommand(w, 'motor_on', t)?.reason).toBe('resting');
+    t = run(w, t, 18_000); // 180 s / 10
+    expect(w.live.mode).toBe('IDLE');
+    const off = w.events.find((e) => e.type === 'motor_off');
+    expect(off?.stopReason).toBe('tank_full');
+    expect(off?.ranSec).toBeGreaterThan(150);
+  });
+
+  it('manual start/stop and command rejections', () => {
+    const w = world(50);
+    let t = run(w, T0, 11_000);
+    expect(applyCommand(w, 'motor_off', t)).toEqual({ status: 'rejected', reason: 'not_running' });
+    expect(applyCommand(w, 'reset_fault', t)).toEqual({ status: 'rejected', reason: 'no_fault' });
+    expect(applyCommand(w, 'motor_on', t)).toEqual({ status: 'done' });
+    expect(w.live.lastStart).toBe('manual_app');
+    expect(applyCommand(w, 'motor_on', t)?.reason).toBe('already_running');
+    t = run(w, t, 5000);
+    expect(applyCommand(w, 'motor_off', t)).toEqual({ status: 'done' });
+    expect(w.live.lastStop).toBe('manual');
+    expect(w.live.mode).toBe('RESTING');
+  });
+
+  it('node offline while running → LINK_LOST fault, clears when node returns', () => {
+    const w = world(50);
+    let t = run(w, T0, 11_000);
+    applyCommand(w, 'motor_on', t);
+    setDebugFlag(w, 'nodeOffline', true, t);
+    expect(w.live.mode).toBe('FAULT');
+    expect(w.live.fault).toBe('LINK_LOST');
+    expect(w.live.lastStop).toBe('link_lost');
+    expect(applyCommand(w, 'motor_on', t)?.reason).toBe('fault');
+    expect(applyCommand(w, 'reset_fault', t)?.reason).toBe('fault');
+    t = run(w, t, 2000);
+    setDebugFlag(w, 'nodeOffline', false, t);
+    expect(w.live.fault).toBe('none');
+    expect(types(w)).toEqual(
+      expect.arrayContaining(['node_offline', 'node_online', 'fault_raised', 'fault_cleared']),
+    );
+  });
+
+  it('node offline while idle → motor_on rejected node_offline; level unknown → level_unknown', () => {
+    const w = world(50);
+    const t = run(w, T0, 11_000);
+    setDebugFlag(w, 'nodeOffline', true, t);
+    expect(applyCommand(w, 'motor_on', t)?.reason).toBe('node_offline');
+    setDebugFlag(w, 'nodeOffline', false, t);
+    setDebugFlag(w, 'levelUnknown', true, t);
+    expect(w.published?.levelPct).toBeNull();
+    expect(applyCommand(w, 'motor_on', t)?.reason).toBe('level_unknown');
+  });
+
+  it('MAX_RUN needs a user reset', () => {
+    const w = world(50);
+    w.config = { ...w.config, maxRunMin: 1, stopPct: 100 };
+    let t = run(w, T0, 11_000);
+    applyCommand(w, 'motor_on', t);
+    t = run(w, t, 61_000);
+    expect(w.live.fault).toBe('MAX_RUN');
+    t = run(w, t, 60_000);
+    expect(w.live.fault).toBe('MAX_RUN'); // does not clear by itself
+    expect(applyCommand(w, 'reset_fault', t)).toEqual({ status: 'done' });
+    expect(w.live.mode).not.toBe('FAULT');
+  });
+
+  it('forced SENSOR fault clears once readings return', () => {
+    const w = world(50);
+    let t = run(w, T0, 11_000);
+    forceFault(w, 'SENSOR', t);
+    expect(w.live.mode).toBe('FAULT');
+    setDebugFlag(w, 'levelUnknown', false, t);
+    t = run(w, t, 1000);
+    expect(w.live.fault).toBe('none');
+  });
+
+  it('runs fill schedules at their IST time and logs schedule_skipped when it cannot', () => {
+    const w = world(60);
+    writeSchedules(w, [
+      { id: 'f1', type: 'fill', enabled: true, days: [1], time: '00:01', updatedAt: T0 },
+    ]);
+    run(w, T0, 70_000);
+    const on = w.events.find((e) => e.type === 'motor_on');
+    expect(on?.startReason).toBe('schedule');
+    expect(on?.scheduleId).toBe('f1');
+
+    const full = world(100);
+    writeSchedules(full, [
+      { id: 'f1', type: 'fill', enabled: true, days: [1], time: '00:01', updatedAt: T0 },
+    ]);
+    run(full, T0, 70_000);
+    const skipped = full.events.find((e) => e.type === 'schedule_skipped');
+    expect(skipped?.skipReason).toBe('tank_full');
+  });
+
+  it('pause window blocks auto refill and manual start', () => {
+    const w = world(25);
+    writeSchedules(w, [
+      {
+        id: 'p1',
+        type: 'pause',
+        enabled: true,
+        days: [7],
+        from: '22:00',
+        to: '05:30',
+        updatedAt: T0,
+      },
+    ]);
+    const t = run(w, T0, 15_000);
+    expect(w.live.motorOn).toBe(false);
+    expect(applyCommand(w, 'motor_on', t)?.reason).toBe('pause_window');
+  });
+
+  it('device offline: state stops syncing, commands get no answer, events queue until back', () => {
+    const w = world(50);
+    let t = run(w, T0, 11_000);
+    setDebugFlag(w, 'deviceOffline', true, t);
+    const frozen = w.published?.updatedAt;
+    t = run(w, t, 120_000);
+    expect(w.published?.updatedAt).toBe(frozen);
+    expect(applyCommand(w, 'motor_on', t)).toBeNull();
+    setDebugFlag(w, 'nodeOffline', true, t);
+    expect(w.pendingEvents.length).toBeGreaterThan(0);
+    setDebugFlag(w, 'deviceOffline', false, t);
+    expect(w.pendingEvents.length).toBe(0);
+    expect(w.published?.updatedAt).toBe(t);
+  });
+
+  it('config changes are applied and published (T8 "Applied")', () => {
+    const w = world(50);
+    const t = run(w, T0, 11_000);
+    const before = w.published?.updatedAt ?? 0;
+    w.config = { ...w.config, startPct: 40 };
+    tick(w, t + 1000);
+    expect(w.appliedConfig.startPct).toBe(40);
+    expect(w.published?.updatedAt).toBeGreaterThan(before);
+  });
+});

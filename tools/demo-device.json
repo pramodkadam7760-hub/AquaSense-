@@ -1,0 +1,105 @@
+{
+  "AQS-00D3E0": {
+    "info": {
+      "name": "Home tank",
+      "tankLitres": 1000,
+      "ownerUid": "PASTE_YOUR_UID_HERE",
+      "model": "AquaSense 7K",
+      "fw": "1.1.0",
+      "createdAt": 1763856000000
+    },
+    "state": {
+      "levelPct": 62,
+      "distanceCm": 72,
+      "motorOn": false,
+      "mode": "IDLE",
+      "fault": "none",
+      "lastStop": "tank_full",
+      "lastStart": "schedule",
+      "motorStartedAt": null,
+      "restEndsAt": null,
+      "nodeOnline": true,
+      "nodeBattMv": 3550,
+      "nodeRssi": -84,
+      "nodeSnr": 7.5,
+      "wifiRssi": -61,
+      "fw": "1.1.0",
+      "updatedAt": 1764460800000
+    },
+    "config": {
+      "startPct": 30,
+      "stopPct": 95,
+      "autoRefill": true,
+      "fullCm": 25,
+      "emptyCm": 150,
+      "minOffSec": 180,
+      "maxRunMin": 30,
+      "updatedAt": 1764460800000,
+      "updatedBy": "PASTE_YOUR_UID_HERE"
+    },
+    "schedules": {
+      "demo_morning": {
+        "type": "fill",
+        "enabled": true,
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "time": "06:00",
+        "updatedAt": 1764460800000
+      },
+      "demo_evening": {
+        "type": "fill",
+        "enabled": false,
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "time": "19:00",
+        "updatedAt": 1764460800000
+      }
+    },
+    "events": {
+      "ev01": {
+        "type": "motor_on",
+        "at": 1764394200000,
+        "levelPct": 31,
+        "startReason": "schedule",
+        "scheduleId": "demo_morning"
+      },
+      "ev02": {
+        "type": "motor_off",
+        "at": 1764395280000,
+        "levelPct": 95,
+        "stopReason": "tank_full",
+        "ranSec": 1080
+      },
+      "ev03": {
+        "type": "motor_on",
+        "at": 1764439200000,
+        "levelPct": 29,
+        "startReason": "level_low"
+      },
+      "ev04": {
+        "type": "motor_off",
+        "at": 1764440340000,
+        "levelPct": 95,
+        "stopReason": "tank_full",
+        "ranSec": 1140
+      },
+      "ev05": {
+        "type": "node_battery_low",
+        "at": 1764450000000,
+        "battMv": 3150
+      }
+    }
+  }
+}

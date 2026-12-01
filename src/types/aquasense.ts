@@ -1,0 +1,129 @@
+// Shared types and enums — copied exactly from docs/AQUASENSE_SPEC.md section 6.2.
+// The ESP32 firmware uses the same names. Do not rename.
+
+export type Mode = 'STARTUP_DELAY' | 'IDLE' | 'RUNNING' | 'RESTING' | 'FAULT';
+export type Fault = 'none' | 'LINK_LOST' | 'SENSOR' | 'MAX_RUN';
+export type StopReason =
+  'none' | 'tank_full' | 'manual' | 'link_lost' | 'sensor' | 'max_run' | 'schedule_pause';
+export type StartReason = 'level_low' | 'schedule' | 'manual_app' | 'manual_local';
+
+export interface DeviceInfo {
+  name: string; // "Home tank"
+  tankLitres: number; // 100..100000
+  ownerUid: string;
+  model: string; // "AquaSense 7K"
+  fw: string; // controller firmware version, written by controller
+  createdAt: number;
+}
+
+export interface DeviceState {
+  levelPct: number | null; // 0..100, null = unknown (no valid reading)
+  distanceCm: number | null; // raw sensor distance
+  motorOn: boolean;
+  mode: Mode;
+  fault: Fault;
+  lastStop: StopReason;
+  lastStart: StartReason | null;
+  motorStartedAt: number | null; // when motorOn became true
+  restEndsAt: number | null; // when RESTING ends (start allowed again)
+  nodeOnline: boolean; // Tank Node heard recently
+  nodeBattMv: number | null; // Tank Node battery, null if not fitted
+  nodeRssi: number | null; // dBm
+  nodeSnr: number | null; // dB
+  wifiRssi: number | null; // controller Wi-Fi dBm
+  fw: string;
+  updatedAt: number; // controller writes on every change and every 60 s
+}
+
+export interface DeviceConfig {
+  startPct: number; // motor starts at or below this
+  stopPct: number; // motor stops at or above this
+  autoRefill: boolean; // automatic start by level (schedules still work when false)
+  fullCm: number; // sensor-to-water distance at 100 %
+  emptyCm: number; // sensor-to-water distance at 0 %
+  minOffSec: number; // rest time between starts
+  maxRunMin: number; // maximum continuous run
+  updatedAt: number;
+  updatedBy: string; // uid
+}
+
+export type ScheduleType = 'fill' | 'pause';
+export interface Schedule {
+  id: string;
+  type: ScheduleType;
+  enabled: boolean;
+  days: number[]; // 1 = Monday ... 7 = Sunday, at least one
+  time?: string; // 'HH:mm' 24h, required for 'fill'
+  from?: string; // 'HH:mm', required for 'pause'
+  to?: string; // 'HH:mm', required for 'pause' (may cross midnight)
+  label?: string; // optional user label, max 30 chars
+  updatedAt: number;
+}
+export type ScheduleInput = Omit<Schedule, 'id' | 'updatedAt'>;
+
+export type CommandName = 'motor_on' | 'motor_off' | 'reset_fault';
+export type CommandStatus = 'pending' | 'done' | 'rejected' | 'expired';
+export type RejectReason =
+  | 'tank_full'
+  | 'resting'
+  | 'fault'
+  | 'node_offline'
+  | 'level_unknown'
+  | 'already_running'
+  | 'not_running'
+  | 'no_fault'
+  | 'startup_delay'
+  | 'pause_window';
+
+export interface Command {
+  cmd: CommandName;
+  by: string; // uid
+  at: number; // server timestamp
+  status: CommandStatus;
+  reason?: RejectReason; // when rejected
+  doneAt?: number;
+}
+export interface CommandResult {
+  status: 'done' | 'rejected' | 'timeout';
+  reason?: RejectReason;
+}
+
+export type EventType =
+  | 'motor_on'
+  | 'motor_off'
+  | 'fault_raised'
+  | 'fault_cleared'
+  | 'schedule_skipped'
+  | 'node_battery_low'
+  | 'node_offline'
+  | 'node_online'
+  | 'device_boot';
+export interface DeviceEvent {
+  id: string;
+  type: EventType;
+  at: number;
+  levelPct?: number | null;
+  startReason?: StartReason; // motor_on
+  stopReason?: StopReason; // motor_off
+  ranSec?: number; // motor_off
+  fault?: Fault; // fault_raised / fault_cleared
+  scheduleId?: string; // schedule_skipped / motor_on by schedule
+  skipReason?: RejectReason; // schedule_skipped
+  battMv?: number; // node_battery_low
+}
+
+export interface NotificationPrefs {
+  tankFull: boolean;
+  motorStarted: boolean;
+  faults: boolean;
+  batteryLow: boolean;
+  deviceOffline: boolean;
+}
+
+// ---- App-side helper types (not stored in Firebase) ----
+
+/** Entry for the device list: what `subscribeMyDevices` returns. */
+export interface DeviceSummary {
+  deviceId: string;
+  info: DeviceInfo;
+}

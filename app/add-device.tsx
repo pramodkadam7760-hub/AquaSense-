@@ -1,0 +1,410 @@
+// Add device — spec 7.2 (A1 scan/manual, A2 details, A3 claim, A4 Wi-Fi guide + wait).
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
+import { router } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+
+import { Screen, SubHeader } from '@/components/Screen';
+import { GlassCard } from '@/components/liquid/GlassCard';
+import { useLoop } from '@/hooks/useLoop';
+import { AppButton, FieldMessage, IconTile, Muted, Segmented, TextField } from '@/components/ui';
+import { useDeviceActions } from '@/hooks/useDevices';
+import { useDeviceState } from '@/hooks/useDeviceState';
+import { CLAIM_CODE_RE, DEVICE_ID_RE, claimQrSchema, validateTankLitres } from '@/lib/validation';
+import { USE_MOCK, errorCode } from '@/services';
+import { useAppStore } from '@/store/appStore';
+import { font, useTheme } from '@/theme';
+
+type Step = 'scan' | 'manual' | 'details' | 'wifi';
+const PRESETS = ['500', '1000', '1500', '2000'] as const;
+const WAIT_TIMEOUT_MS = 5 * 60 * 1000;
+const FRAME = 230;
+
+function Steps({ active }: { active: 0 | 1 | 2 }) {
+  const { t } = useTranslation();
+  const { colors, typography } = useTheme();
+  const labels = [t('addDevice.stepScan'), t('addDevice.stepName'), t('addDevice.stepWifi')];
+  return (
+    <GlassCard style={styles.steps}>
+      {labels.map((l, i) => {
+        const on = i <= active;
+        return (
+          <View key={l} style={styles.stepWrap}>
+            {i > 0 && (
+              <View
+                style={[styles.stepLine, { backgroundColor: on ? colors.primary : colors.border }]}
+              />
+            )}
+            <View
+              style={[styles.stepNum, { backgroundColor: on ? colors.primary : colors.surfaceAlt }]}
+            >
+              {i < active ? (
+                <MaterialCommunityIcons name="check" size={14} color="#FFFFFF" />
+              ) : (
+                <Text style={[styles.stepNumText, { color: on ? '#FFFFFF' : colors.textMuted }]}>
+                  {i + 1}
+                </Text>
+              )}
+            </View>
+            <Text
+              style={[
+                typography.caption,
+                styles.bold,
+                { color: on ? colors.primary : colors.textMuted },
+              ]}
+            >
+              {l}
+            </Text>
+          </View>
+        );
+      })}
+    </GlassCard>
+  );
+}
+
+function ScanLine() {
+  const p = useLoop(1300, { reverse: true });
+  const style = useAnimatedStyle(() => ({ transform: [{ translateY: (FRAME - 4) * p.value }] }));
+  return <Animated.View style={[styles.scanLine, style]} />;
+}
+
+export default function AddDeviceScreen() {
+  const { t } = useTranslation();
+  const { colors, typography, radius } = useTheme();
+  const { claimDevice } = useDeviceActions();
+  const selectDevice = useAppStore((s) => s.setSelectedDevice);
+  const [permission, requestPermission] = useCameraPermissions();
+
+  const [step, setStep] = useState<Step>('scan');
+  const [deviceId, setDeviceId] = useState('');
+  const [claim, setClaim] = useState('');
+  const [scanError, setScanError] = useState<string | null>(null);
+  const scanLock = useRef(false);
+
+  const [name, setName] = useState(t('addDevice.tankNameDefault'));
+  const [preset, setPreset] = useState<(typeof PRESETS)[number] | 'custom'>('1000');
+  const [custom, setCustom] = useState('');
+  const [claiming, setClaiming] = useState(false);
+  const [claimError, setClaimError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    deviceId?: string;
+    claim?: string;
+    litres?: string;
+  }>({});
+
+  // ---- A1 scan
+  const onScan = ({ data }: BarcodeScanningResult) => {
+    if (scanLock.current) return;
+    scanLock.current = true;
+    try {
+      const parsed = claimQrSchema.safeParse(JSON.parse(data));
+      if (!parsed.success) throw new Error('bad');
+      setDeviceId(parsed.data.deviceId);
+      setClaim(parsed.data.claim);
+      setScanError(null);
+      setStep('details');
+    } catch {
+      setScanError(t('addDevice.invalidQr'));
+      setTimeout(() => {
+        scanLock.current = false;
+      }, 1500);
+    }
+  };
+
+  const submitManual = () => {
+    const id = deviceId.trim().toUpperCase();
+    const errs: typeof fieldErrors = {};
+    if (!DEVICE_ID_RE.test(id)) errs.deviceId = t('validation.deviceIdFormat');
+    if (!CLAIM_CODE_RE.test(claim.trim())) errs.claim = t('validation.claimCodeFormat');
+    setFieldErrors(errs);
+    if (errs.deviceId || errs.claim) return;
+    setDeviceId(id);
+    setClaim(claim.trim());
+    setStep('details');
+  };
+
+  // ---- A2 / A3 claim
+  const litres = preset === 'custom' ? Number(custom) : Number(preset);
+  const doClaim = async () => {
+    const le =
+      preset === 'custom' && !custom ? 'validation.numberRequired' : validateTankLitres(litres);
+    if (le) {
+      setFieldErrors({ litres: t(le) });
+      return;
+    }
+    setFieldErrors({});
+    setClaimError(null);
+    setClaiming(true);
+    try {
+      await claimDevice(deviceId, claim, name.trim() || t('addDevice.tankNameDefault'), litres);
+      selectDevice(deviceId);
+      setStep('wifi');
+    } catch (e) {
+      setClaimError(t(`errors.${errorCode(e)}`));
+    } finally {
+      setClaiming(false);
+    }
+  };
+
+  // ---- A4 wait for the controller's first report
+  const { state } = useDeviceState(step === 'wifi' ? deviceId : null);
+  const online = state?.updatedAt != null;
+  const [waitStart, setWaitStart] = useState(() => Date.now());
+  const [timedOut, setTimedOut] = useState(false);
+  useEffect(() => {
+    if (step !== 'wifi' || online) return;
+    const id = setTimeout(
+      () => setTimedOut(true),
+      Math.max(0, waitStart + WAIT_TIMEOUT_MS - Date.now()),
+    );
+    return () => clearTimeout(id);
+  }, [step, online, waitStart]);
+
+  const ssid = `AquaSense-${deviceId.slice(-4)}`;
+  const stepIndex = step === 'wifi' ? 2 : step === 'details' ? 1 : 0;
+  const title =
+    step === 'wifi'
+      ? t('addDevice.wifiTitle')
+      : step === 'details'
+        ? t('addDevice.detailsTitle')
+        : t('addDevice.scanTitle');
+
+  return (
+    <Screen header={<SubHeader title={title} />}>
+      <Steps active={stepIndex} />
+
+      {step === 'scan' &&
+        (permission?.granted ? (
+          <View style={[styles.camera, { borderRadius: radius.xl }]}>
+            <CameraView
+              style={StyleSheet.absoluteFill}
+              facing="back"
+              barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+              onBarcodeScanned={onScan}
+            />
+            <View style={styles.frame}>
+              {(['tl', 'tr', 'bl', 'br'] as const).map((c) => (
+                <View key={c} style={[styles.corner, styles[c]]} />
+              ))}
+              <ScanLine />
+            </View>
+          </View>
+        ) : (
+          <GlassCard style={styles.center}>
+            <IconTile name="camera-outline" size={64} />
+            <Muted>{t('addDevice.cameraNeeded')}</Muted>
+            <AppButton
+              icon="camera"
+              label={t('addDevice.allowCamera')}
+              onPress={() => void requestPermission()}
+              style={styles.stretch}
+            />
+          </GlassCard>
+        ))}
+      {step === 'scan' && (
+        <>
+          <FieldMessage text={scanError} />
+          <AppButton
+            variant="outline"
+            icon="keyboard-outline"
+            label={t('addDevice.manualEntry')}
+            onPress={() => setStep('manual')}
+          />
+        </>
+      )}
+
+      {step === 'manual' && (
+        <GlassCard style={styles.gap}>
+          <TextField
+            label={t('addDevice.deviceIdLabel')}
+            placeholder={t('addDevice.deviceIdPlaceholder')}
+            value={deviceId}
+            onChangeText={setDeviceId}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            error={fieldErrors.deviceId}
+          />
+          <TextField
+            label={t('addDevice.claimCodeLabel')}
+            placeholder={t('addDevice.claimCodePlaceholder')}
+            value={claim}
+            onChangeText={setClaim}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            maxLength={8}
+            error={fieldErrors.claim}
+          />
+          <AppButton label={t('common.continue')} onPress={submitManual} />
+          <AppButton
+            variant="ghost"
+            icon="qrcode-scan"
+            label={t('addDevice.scanInstead')}
+            onPress={() => {
+              scanLock.current = false;
+              setStep('scan');
+            }}
+          />
+        </GlassCard>
+      )}
+
+      {step === 'details' && (
+        <GlassCard style={styles.gap}>
+          <Muted>{deviceId}</Muted>
+          <TextField
+            label={t('addDevice.tankName')}
+            value={name}
+            onChangeText={setName}
+            maxLength={40}
+          />
+          <Text style={[typography.caption, { color: colors.textMuted }]}>
+            {t('addDevice.capacity')}
+          </Text>
+          <Segmented
+            label={t('addDevice.capacity')}
+            value={preset}
+            onChange={setPreset}
+            options={[
+              ...PRESETS.map((p) => ({ value: p, label: p })),
+              { value: 'custom' as const, label: t('addDevice.custom') },
+            ]}
+          />
+          {preset === 'custom' && (
+            <TextField
+              label={t('addDevice.customLitres')}
+              value={custom}
+              onChangeText={(v) => setCustom(v.replace(/\D/g, ''))}
+              keyboardType="number-pad"
+              suffix="L"
+              error={fieldErrors.litres}
+            />
+          )}
+          {preset !== 'custom' && <FieldMessage text={fieldErrors.litres} />}
+          <FieldMessage text={claimError} />
+          <AppButton
+            label={claiming ? t('addDevice.claiming') : t('addDevice.claim')}
+            loading={claiming}
+            onPress={() => void doClaim()}
+          />
+        </GlassCard>
+      )}
+
+      {step === 'wifi' && (
+        <>
+          <GlassCard style={styles.gap}>
+            {[
+              { icon: 'gesture-tap-button' as const, text: t('addDevice.wifiStep1') },
+              { icon: 'wifi' as const, text: t('addDevice.wifiStep2', { ssid }) },
+              { icon: 'home-outline' as const, text: t('addDevice.wifiStep3') },
+              { icon: 'cellphone-arrow-down' as const, text: t('addDevice.wifiStep4') },
+            ].map((s) => (
+              <View key={s.icon} style={styles.wifiRow}>
+                <IconTile name={s.icon} />
+                <Text style={[typography.body, styles.flex, { color: colors.text }]}>{s.text}</Text>
+              </View>
+            ))}
+          </GlassCard>
+
+          <GlassCard style={styles.center}>
+            {online ? (
+              <>
+                <MaterialCommunityIcons name="check-circle" size={48} color={colors.primary} />
+                <Text style={[typography.heading, { color: colors.text }]}>
+                  {t('addDevice.connected')}
+                </Text>
+                <AppButton
+                  label={t('addDevice.goHome')}
+                  onPress={() => router.dismissTo('/')}
+                  style={styles.stretch}
+                />
+              </>
+            ) : timedOut ? (
+              <>
+                <MaterialCommunityIcons name="wifi-alert" size={44} color={colors.warning} />
+                <Text style={[typography.heading, { color: colors.text }]}>
+                  {t('addDevice.timeoutTitle')}
+                </Text>
+                <Muted>{t('addDevice.timeoutTips')}</Muted>
+                <AppButton
+                  label={t('addDevice.waitAgain')}
+                  onPress={() => {
+                    setTimedOut(false);
+                    setWaitStart(Date.now());
+                  }}
+                  style={styles.stretch}
+                />
+              </>
+            ) : (
+              <>
+                <ActivityIndicator size="large" color={colors.primary} />
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[typography.bodyStrong, { color: colors.text }]}
+                >
+                  {t('addDevice.waiting')}
+                </Text>
+              </>
+            )}
+          </GlassCard>
+        </>
+      )}
+
+      {USE_MOCK && step !== 'wifi' && (
+        <Text style={[typography.caption, styles.hint]}>{t('addDevice.mockHint')}</Text>
+      )}
+    </Screen>
+  );
+}
+
+const C = 30;
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  bold: { ...font('700') },
+  gap: { gap: 12 },
+  stretch: { alignSelf: 'stretch' },
+  center: { alignItems: 'center', gap: 12 },
+  steps: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12 },
+  stepWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  stepLine: { flex: 1, height: 2, borderRadius: 1, marginRight: 4 },
+  stepNum: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepNumText: { fontSize: 12, ...font('700') },
+  camera: {
+    height: 340,
+    overflow: 'hidden',
+    backgroundColor: '#0C1116',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  frame: { width: FRAME, height: FRAME },
+  corner: { position: 'absolute', width: C, height: C, borderColor: '#FFFFFF' },
+  tl: { top: 0, left: 0, borderTopWidth: 5, borderLeftWidth: 5, borderTopLeftRadius: 10 },
+  tr: { top: 0, right: 0, borderTopWidth: 5, borderRightWidth: 5, borderTopRightRadius: 10 },
+  bl: { bottom: 0, left: 0, borderBottomWidth: 5, borderLeftWidth: 5, borderBottomLeftRadius: 10 },
+  br: {
+    bottom: 0,
+    right: 0,
+    borderBottomWidth: 5,
+    borderRightWidth: 5,
+    borderBottomRightRadius: 10,
+  },
+  scanLine: {
+    position: 'absolute',
+    left: 8,
+    right: 8,
+    top: 0,
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: '#BFE3FF',
+    boxShadow: '0px 0px 12px rgba(93,178,245,0.9)',
+  },
+  wifiRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  hint: { textAlign: 'center', color: '#FFFFFF', opacity: 0.85 },
+});

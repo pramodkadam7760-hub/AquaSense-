@@ -1,0 +1,54 @@
+# Same as .gitignore, but the Firebase config files (firebase/dev, firebase/prod) ARE uploaded to
+# EAS Build: the app needs them. They are not secret (they ship inside every app), just kept out of git.
+
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+firebase-debug.log*
+database-debug.log*
+firebase-admin*.json
+service-account*.json
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+# generated native folders
+/ios
+/android
+
+# env
+.env
+/android
+
+# Firebase app config files (one set per project, see docs/FIREBASE_SETUP.md)

@@ -1,0 +1,373 @@
+// DeviceService on Firebase Realtime Database (spec 5.3, data model 6.1, who-writes-what 6.3).
+// Same behaviour as MockDeviceService: writes are validated with the same zod rules first,
+// reads are checked before the UI sees them, errors become ServiceError codes.
+import { onAuthStateChanged } from '@react-native-firebase/auth';
+import {
+  get,
+  limitToLast,
+  onValue,
+  orderByChild,
+  push,
+  query,
+  ref,
+  remove,
+  serverTimestamp,
+  set,
+  update,
+} from '@react-native-firebase/database';
+
+import { DEFAULT_CONFIG } from '@/lib/defaults';
+import {
+  CLAIM_CODE_RE,
+  DEVICE_ID_RE,
+  validateConfigPatch,
+  validateScheduleSet,
+  validateTankLitres,
+} from '@/lib/validation';
+import type {
+  CommandName,
+  CommandResult,
+  DeviceConfig,
+  DeviceEvent,
+  DeviceInfo,
+  DeviceState,
+  DeviceSummary,
+  Schedule,
+  ScheduleInput,
+} from '@/types/aquasense';
+import { ServiceError, type DeviceService, type Unsubscribe } from './DeviceService';
+import { firebase } from './firebase';
+import {
+  claimUpdates,
+  commandOutcome,
+  parseConfig,
+  parseDeviceIds,
+  parseEvents,
+  parseInfo,
+  parsePublic,
+  parseSchedules,
+  parseState,
+  releaseUpdates,
+  withoutUndefined,
+} from './firebaseMapping';
+
+/** How long to wait for the controller to answer a pump command. */
+const COMMAND_TIMEOUT_MS = 10_000;
+
+const dev = (id: string, sub = '') => `devices/${id}${sub ? `/${sub}` : ''}`;
+
+/** Database / network failure → ServiceError (never show raw Firebase errors). */
+function dbError(e: unknown): ServiceError {
+  if (e instanceof ServiceError) return e;
+  const code = String((e as { code?: unknown } | null)?.code ?? '');
+  if (/network|disconnected|unavailable/i.test(code)) return new ServiceError('network');
+  if (/permission/i.test(code)) return new ServiceError('not_found');
+  return new ServiceError('unknown');
+}
+
+export class FirebaseDeviceService implements DeviceService {
+  private online = false;
+
+  constructor() {
+    onValue(ref(firebase.db, '.info/connected'), (s) => {
+      this.online = s.val() === true;
+    });
+  }
+
+  private uid(): string {
+    const uid = firebase.auth.currentUser?.uid;
+    if (!uid) throw new ServiceError('unknown');
+    return uid;
+  }
+
+  // ---- devices owned by the current user ----------------------------------
+
+  subscribeMyDevices(cb: (devices: DeviceSummary[]) => void): Unsubscribe {
+    let stopList: Unsubscribe | null = null;
+    const infoSubs = new Map<string, Unsubscribe>();
+    const infos = new Map<string, DeviceInfo | null>();
+
+    const emit = () => {
+      const list: DeviceSummary[] = [];
+      infos.forEach((info, deviceId) => {
+        if (info) list.push({ deviceId, info });
+      });
+      cb(list.sort((a, b) => a.info.name.localeCompare(b.info.name)));
+    };
+    const clear = () => {
+      stopList?.();
+      stopList = null;
+      infoSubs.forEach((u) => u());
+      infoSubs.clear();
+      infos.clear();
+    };
+
+    // Re-attach whenever the signed-in user changes.
+    const stopAuth = onAuthStateChanged(firebase.auth, (user) => {
+      clear();
+      if (!user) {
+        cb([]);
+        return;
+      }
+      stopList = onValue(
+        ref(firebase.db, `users/${user.uid}/devices`),
+        (snap) => {
+          const ids = parseDeviceIds(snap.val());
+          for (const [id, un] of infoSubs) {
+            if (!ids.includes(id)) {
+              un();
+              infoSubs.delete(id);
+              infos.delete(id);
+            }
+          }
+          for (const id of ids) {
+            if (infoSubs.has(id)) continue;
+            infos.set(id, null);
+            infoSubs.set(
+              id,
+              onValue(
+                ref(firebase.db, dev(id, 'info')),
+                (s) => {
+                  infos.set(id, parseInfo(s.val()));
+                  emit();
+                },
+                () => {
+                  infos.set(id, null);
+                  emit();
+                },
+              ),
+            );
+          }
+          emit();
+        },
+        () => cb([]),
+      );
+    });
+
+    return () => {
+      stopAuth();
+      clear();
+    };
+  }
+
+  /**
+   * Claims a tank with the code on its label (spec 12). No server: the database rules accept the
+   * claim only if the tank is unowned and the typed code matches the secret `claimCodes/{id}`.
+   * The public flags are read first so the user gets the right message.
+   */
+  async claimDevice(
+    deviceId: string,
+    claimCode: string,
+    name: string,
+    tankLitres: number,
+  ): Promise<void> {
+    const id = deviceId.trim().toUpperCase();
+    if (!DEVICE_ID_RE.test(id)) throw new ServiceError('invalid_device_id');
+    if (!CLAIM_CODE_RE.test(claimCode)) throw new ServiceError('invalid_code');
+    const litresErr = validateTankLitres(tankLitres);
+    if (litresErr) throw new ServiceError('validation', { tankLitres: litresErr });
+    // Offline, the write would be queued and the claim screen would wait forever.
+    if (!this.online) throw new ServiceError('network');
+    const uid = this.uid();
+
+    let pub: { exists: boolean; claimed: boolean };
+    try {
+      pub = parsePublic((await get(ref(firebase.db, dev(id, 'public')))).val());
+    } catch (e) {
+      throw dbError(e);
+    }
+    if (!pub.exists) throw new ServiceError('not_found');
+    if (pub.claimed) {
+      let mine = false;
+      try {
+        mine = (await get(ref(firebase.db, `users/${uid}/devices/${id}`))).val() === true;
+      } catch {
+        mine = false;
+      }
+      if (mine) return; // already in this account
+      throw new ServiceError('already_owned');
+    }
+
+    try {
+      await update(
+        ref(firebase.db),
+        claimUpdates(uid, id, claimCode, name.trim() || 'Home tank', tankLitres, serverTimestamp()),
+      );
+    } catch (e) {
+      // The tank exists and is free, so a refusal from the rules means a wrong code.
+      if (/permission/i.test(String((e as { code?: unknown } | null)?.code ?? ''))) {
+        throw new ServiceError('invalid_code');
+      }
+      throw dbError(e);
+    }
+  }
+
+  async updateDeviceInfo(
+    deviceId: string,
+    patch: Partial<Pick<DeviceInfo, 'name' | 'tankLitres'>>,
+  ): Promise<void> {
+    if (patch.tankLitres != null) {
+      const err = validateTankLitres(patch.tankLitres);
+      if (err) throw new ServiceError('validation', { tankLitres: err });
+    }
+    if (patch.name != null && !patch.name.trim()) {
+      throw new ServiceError('validation', { name: 'validation.nameRequired' });
+    }
+    try {
+      await update(
+        ref(firebase.db, dev(deviceId, 'info')),
+        withoutUndefined({ name: patch.name?.trim(), tankLitres: patch.tankLitres }),
+      );
+    } catch (e) {
+      throw dbError(e);
+    }
+  }
+
+  /** Removes the tank from this account and frees it, so it can be claimed again. */
+  async removeDevice(deviceId: string): Promise<void> {
+    if (!this.online) throw new ServiceError('network');
+    try {
+      await update(ref(firebase.db), releaseUpdates(this.uid(), deviceId));
+    } catch (e) {
+      throw dbError(e);
+    }
+  }
+
+  // ---- live data ------------------------------------------------------------
+
+  subscribeState(deviceId: string, cb: (state: DeviceState | null) => void): Unsubscribe {
+    return onValue(
+      ref(firebase.db, dev(deviceId, 'state')),
+      (s) => cb(parseState(s.val())),
+      () => cb(null),
+    );
+  }
+
+  subscribeConfig(deviceId: string, cb: (config: DeviceConfig | null) => void): Unsubscribe {
+    return onValue(
+      ref(firebase.db, dev(deviceId, 'config')),
+      (s) => cb(parseConfig(s.val())),
+      () => cb(null),
+    );
+  }
+
+  subscribeSchedules(deviceId: string, cb: (schedules: Schedule[]) => void): Unsubscribe {
+    return onValue(
+      ref(firebase.db, dev(deviceId, 'schedules')),
+      (s) => cb(parseSchedules(s.val())),
+      () => cb([]),
+    );
+  }
+
+  subscribeEvents(
+    deviceId: string,
+    limit: number,
+    cb: (events: DeviceEvent[]) => void,
+  ): Unsubscribe {
+    const q = query(ref(firebase.db, dev(deviceId, 'events')), orderByChild('at'), limitToLast(limit));
+    return onValue(
+      q,
+      (s) => cb(parseEvents(s.val())),
+      () => cb([]),
+    );
+  }
+
+  subscribeConnection(cb: (online: boolean) => void): Unsubscribe {
+    return onValue(ref(firebase.db, '.info/connected'), (s) => cb(s.val() === true));
+  }
+
+  // ---- writes -------------------------------------------------------------
+
+  async setConfig(deviceId: string, patch: Partial<DeviceConfig>): Promise<void> {
+    const uid = this.uid();
+    let current: DeviceConfig;
+    try {
+      current =
+        parseConfig((await get(ref(firebase.db, dev(deviceId, 'config')))).val()) ?? {
+          ...DEFAULT_CONFIG,
+          updatedAt: 0,
+          updatedBy: uid,
+        };
+    } catch (e) {
+      throw dbError(e);
+    }
+    const r = validateConfigPatch(current, { ...patch, updatedAt: Date.now(), updatedBy: uid });
+    if (!r.ok) throw new ServiceError('validation', r.errors);
+    try {
+      await set(ref(firebase.db, dev(deviceId, 'config')), {
+        ...r.value,
+        updatedAt: serverTimestamp(),
+        updatedBy: uid,
+      });
+    } catch (e) {
+      throw dbError(e);
+    }
+  }
+
+  async saveSchedule(deviceId: string, schedule: ScheduleInput, id?: string): Promise<string> {
+    const listRef = ref(firebase.db, dev(deviceId, 'schedules'));
+    let existing: Schedule[];
+    try {
+      existing = parseSchedules((await get(listRef)).val());
+    } catch (e) {
+      throw dbError(e);
+    }
+    const r = validateScheduleSet(schedule, existing, id);
+    if (!r.ok) throw new ServiceError('validation', r.errors);
+    const key = id ?? push(listRef).key;
+    if (!key) throw new ServiceError('unknown');
+    try {
+      await set(
+        ref(firebase.db, dev(deviceId, `schedules/${key}`)),
+        withoutUndefined({ ...r.value, updatedAt: serverTimestamp() }),
+      );
+    } catch (e) {
+      throw dbError(e);
+    }
+    return key;
+  }
+
+  async deleteSchedule(deviceId: string, id: string): Promise<void> {
+    try {
+      await remove(ref(firebase.db, dev(deviceId, `schedules/${id}`)));
+    } catch (e) {
+      throw dbError(e);
+    }
+  }
+
+  /**
+   * Writes a pending command and waits for the controller's answer (spec 6.3). When this phone
+   * is offline nothing is written: a queued command could otherwise reach the controller
+   * minutes later with a fresh server timestamp and start the pump unexpectedly.
+   */
+  async sendCommand(deviceId: string, cmd: CommandName): Promise<CommandResult> {
+    if (!this.online) return { status: 'timeout' };
+    const uid = this.uid();
+    const cmdRef = push(ref(firebase.db, dev(deviceId, 'commands')));
+    let stop: Unsubscribe = () => undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const answer = new Promise<CommandResult>((resolve) => {
+      stop = onValue(cmdRef, (s) => {
+        const outcome = commandOutcome(s.val());
+        if (outcome) resolve(outcome);
+      });
+    });
+    const timeout = new Promise<CommandResult>((resolve) => {
+      timer = setTimeout(() => resolve({ status: 'timeout' }), COMMAND_TIMEOUT_MS);
+    });
+
+    try {
+      void set(cmdRef, { cmd, by: uid, at: serverTimestamp(), status: 'pending' }).catch(
+        () => undefined,
+      );
+      const result = await Promise.race([answer, timeout]);
+      // Don't leave a command behind that nobody is waiting for any more.
+      if (result.status === 'timeout') void remove(cmdRef).catch(() => undefined);
+      return result;
+    } finally {
+      stop();
+      if (timer) clearTimeout(timer);
+    }
+  }
+}

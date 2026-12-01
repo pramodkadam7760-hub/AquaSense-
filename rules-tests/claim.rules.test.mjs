@@ -1,0 +1,221 @@
+// Realtime Database rules tests for claiming / releasing a tank (no server, Spark plan).
+// Runs against the local Database emulator over REST with unsigned test tokens:
+//
+//   npx --yes firebase-tools@13.29.1 emulators:exec --only database --project demo-aquasense \
+//     "node --test rules-tests/"
+//
+// (firebase-tools 13 is used because newer versions need Java 21 for the emulators.)
+import assert from 'node:assert/strict';
+import { before, describe, it } from 'node:test';
+
+const HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '127.0.0.1:9000';
+const NS = 'demo-aquasense-default-rtdb';
+const DEV = 'AQS-0A1B2C';
+const LEGACY = 'AQS-00D3E0';
+const CODE = 'Abc12345';
+
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+/** Unsigned ID token the emulator accepts for `uid` (or 'owner' = admin, bypasses rules). */
+function token(uid) {
+  if (uid === 'owner') return 'owner';
+  const now = Math.floor(Date.now() / 1000);
+  return `${b64({ alg: 'none', typ: 'JWT' })}.${b64({
+    sub: uid,
+    user_id: uid,
+    iat: now,
+    exp: now + 3600,
+    aud: 'demo-aquasense',
+    iss: 'https://securetoken.google.com/demo-aquasense',
+    auth_time: now,
+    firebase: { sign_in_provider: 'custom', identities: {} },
+  })}.`;
+}
+
+async function call(method, who, path, body) {
+  // Admin uses the 'owner' bearer token; users pass their ID token as ?auth= (like the
+  // real REST API). A Bearer header with any other value counts as admin in the emulator.
+  const headers = { 'content-type': 'application/json' };
+  let auth = '';
+  if (who === 'owner') headers.authorization = 'Bearer owner';
+  else if (who) auth = `&auth=${token(who)}`;
+  const res = await fetch(`http://${HOST}/${path}.json?ns=${NS}${auth}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { ok: res.ok, status: res.status, val: text ? JSON.parse(text) : null };
+}
+const get = (who, path) => call('GET', who, path);
+const set = (who, path, v) => call('PUT', who, path, v);
+const update = (who, v) => call('PATCH', who, '', v);
+
+const TS = { '.sv': 'timestamp' };
+const claim = (uid, code, id = DEV) => ({
+  [`devices/${id}/info/ownerUid`]: uid,
+  [`devices/${id}/info/name`]: 'Home tank',
+  [`devices/${id}/info/tankLitres`]: 1000,
+  [`devices/${id}/info/claimedAt`]: TS,
+  [`devices/${id}/claim/${uid}`]: code,
+  [`devices/${id}/public/claimed`]: true,
+  [`users/${uid}/devices/${id}`]: true,
+});
+const release = (uid, id = DEV) => ({
+  [`devices/${id}/info/ownerUid`]: null,
+  [`devices/${id}/info/claimedAt`]: null,
+  [`devices/${id}/claim/${uid}`]: null,
+  [`devices/${id}/public/claimed`]: false,
+  [`devices/${id}/schedules`]: null,
+  [`devices/${id}/events`]: null,
+  [`users/${uid}/devices/${id}`]: null,
+});
+
+before(async () => {
+  const r = await set('owner', '', {
+    claimCodes: { [DEV]: CODE },
+    devices: {
+      [DEV]: { public: { exists: true, claimed: false } },
+      // a tank created before rules-based claiming (no claim code, no public flags)
+      [LEGACY]: { info: { name: 'Old tank', tankLitres: 500, ownerUid: 'alice' } },
+    },
+    users: { alice: { devices: { [LEGACY]: true } } },
+  });
+  assert.ok(r.ok, `seed failed: ${JSON.stringify(r.val)}`);
+});
+
+describe('claim codes stay secret', () => {
+  it('nobody can read or write claimCodes', async () => {
+    assert.equal((await get('bob', `claimCodes/${DEV}`)).ok, false);
+    assert.equal((await get('bob', 'claimCodes')).ok, false);
+    assert.equal((await set('bob', `claimCodes/${DEV}`, 'Zzz99999')).ok, false);
+  });
+  it('signed-in users can read the public flags, signed-out users cannot', async () => {
+    const r = await get('bob', `devices/${DEV}/public`);
+    assert.ok(r.ok);
+    assert.deepEqual(r.val, { exists: true, claimed: false });
+    assert.equal((await get(null, `devices/${DEV}/public`)).ok, false);
+  });
+});
+
+describe('claiming', () => {
+  it('rejects a wrong code and changes nothing', async () => {
+    assert.equal((await update('bob', claim('bob', 'Wrong123'))).ok, false);
+    const info = await get('owner', `devices/${DEV}/info`);
+    assert.equal(info.val, null);
+  });
+  it('rejects setting ownerUid without the code in the same update', async () => {
+    assert.equal(
+      (await update('bob', { [`devices/${DEV}/info/ownerUid`]: 'bob' })).ok,
+      false,
+    );
+  });
+  it('rejects linking a tank you do not own', async () => {
+    assert.equal((await set('bob', `users/bob/devices/${DEV}`, true)).ok, false);
+  });
+  it('accepts the right code', async () => {
+    const r = await update('bob', claim('bob', CODE));
+    assert.ok(r.ok, JSON.stringify(r.val));
+    assert.equal((await get('bob', `devices/${DEV}/info/ownerUid`)).val, 'bob');
+    assert.equal((await get('bob', `devices/${DEV}/public/claimed`)).val, true);
+    assert.equal((await get('bob', `users/bob/devices/${DEV}`)).val, true);
+  });
+  it('the typed code is not readable, even by the owner', async () => {
+    assert.equal((await get('bob', `devices/${DEV}/claim/bob`)).ok, false);
+  });
+  it('a second user cannot take an owned tank, even with the right code', async () => {
+    assert.equal((await update('carol', claim('carol', CODE))).ok, false);
+    assert.equal((await get('owner', `devices/${DEV}/info/ownerUid`)).val, 'bob');
+  });
+  it('only the owner can rename it; the owner can save config', async () => {
+    assert.equal((await set('carol', `devices/${DEV}/info/name`, 'Mine')).ok, false);
+    assert.ok((await set('bob', `devices/${DEV}/info/name`, 'Roof tank')).ok);
+    const cfg = {
+      startPct: 30,
+      stopPct: 95,
+      autoRefill: true,
+      fullCm: 25,
+      emptyCm: 150,
+      minOffSec: 180,
+      maxRunMin: 30,
+      updatedAt: TS,
+      updatedBy: 'bob',
+    };
+    assert.ok((await set('bob', `devices/${DEV}/config`, cfg)).ok);
+    assert.equal((await set('carol', `devices/${DEV}/config`, { ...cfg, updatedBy: 'carol' })).ok, false);
+  });
+  it('the controller can still write state and events', async () => {
+    const dev = `device_${DEV}`;
+    assert.ok((await set(dev, `devices/${DEV}/state/levelPct`, 50)).ok);
+    assert.ok((await set(dev, `devices/${DEV}/events/e1`, { type: 'device_boot', at: 1 })).ok);
+    assert.ok((await set(dev, `devices/${DEV}/info/fw`, '1.1.1')).ok);
+  });
+});
+
+describe('push notification settings', () => {
+  it('lets a user register and remove their own Expo token', async () => {
+    const token = {
+      token: 'ExponentPushToken[abc123_XYZ]',
+      platform: 'android',
+      updatedAt: Date.now(),
+    };
+    assert.ok((await set('alice', 'users/alice/pushTokens/tokenhash', token)).ok);
+    assert.equal((await get('alice', 'users/alice/pushTokens/tokenhash')).val.token, token.token);
+    assert.equal((await set('alice', 'users/alice/pushTokens/tokenhash', null)).ok, true);
+  });
+  it('rejects another user, malformed tokens, and invalid notification preferences', async () => {
+    const token = {
+      token: 'ExponentPushToken[abc123]',
+      platform: 'ios',
+      updatedAt: Date.now(),
+    };
+    assert.equal((await set('bob', 'users/alice/pushTokens/tokenhash', token)).ok, false);
+    assert.equal(
+      (await set('alice', 'users/alice/pushTokens/bad', { ...token, platform: 'web' })).ok,
+      false,
+    );
+    assert.equal((await set('alice', 'users/alice/notificationPrefs', { faults: true })).ok, false);
+  });
+  it('stores a complete preference set and supported notification locale', async () => {
+    const prefs = {
+      tankFull: true,
+      motorStarted: false,
+      faults: true,
+      batteryLow: true,
+      deviceOffline: false,
+    };
+    assert.ok((await set('alice', 'users/alice/notificationPrefs', prefs)).ok);
+    assert.ok((await set('alice', 'users/alice/notificationLocale', 'kn')).ok);
+    assert.equal((await set('alice', 'users/alice/notificationLocale', 'xx')).ok, false);
+  });
+});
+
+describe('releasing', () => {
+  it('a non-owner cannot release', async () => {
+    assert.equal((await update('carol', release('carol'))).ok, false);
+  });
+  it('the owner releases: ownership, link, schedules and history are cleared', async () => {
+    const r = await update('bob', release('bob'));
+    assert.ok(r.ok, JSON.stringify(r.val));
+    assert.equal((await get('owner', `devices/${DEV}/info/ownerUid`)).val, null);
+    assert.equal((await get('owner', `devices/${DEV}/public/claimed`)).val, false);
+    assert.equal((await get('owner', `devices/${DEV}/events`)).val, null);
+    assert.equal((await get('owner', `users/bob/devices/${DEV}`)).val, null);
+  });
+  it('after release, someone else can claim it with the code', async () => {
+    const r = await update('carol', claim('carol', CODE));
+    assert.ok(r.ok, JSON.stringify(r.val));
+    assert.equal((await get('carol', `devices/${DEV}/info/ownerUid`)).val, 'carol');
+  });
+  it('a tank without a claim code (created before) can be released but not claimed', async () => {
+    assert.ok((await update('alice', release('alice', LEGACY))).ok);
+    assert.equal((await update('bob', claim('bob', CODE, LEGACY))).ok, false);
+  });
+});
+
+describe('account data', () => {
+  it('a user can delete their whole node but not write other things into it', async () => {
+    assert.equal((await set('carol', 'users/carol/notes', 'x')).ok, false);
+    assert.equal((await set('carol', 'users/bob', null)).ok, false);
+    assert.ok((await set('carol', 'users/carol', null)).ok);
+  });
+});

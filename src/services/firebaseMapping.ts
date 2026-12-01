@@ -1,0 +1,268 @@
+// Pure helpers for the Firebase services: turn raw Realtime Database values into the app's types
+// (spec 6.2) without trusting them, and map Firebase error codes to the app's own codes.
+// No Firebase imports here, so it is unit-tested in Jest.
+import { z } from 'zod';
+
+import { DEFAULT_CONFIG } from '@/lib/defaults';
+import { scheduleInputSchema } from '@/lib/validation';
+import type {
+  CommandResult,
+  DeviceConfig,
+  DeviceEvent,
+  DeviceInfo,
+  DeviceState,
+  EventType,
+  RejectReason,
+  Schedule,
+} from '@/types/aquasense';
+import type { AuthErrorCode } from './AuthService';
+import type { ServiceErrorCode } from './DeviceService';
+
+const num = z.number().finite();
+const numOrNull = num.nullable().catch(null);
+const str = z.string();
+
+const MODES = ['STARTUP_DELAY', 'IDLE', 'RUNNING', 'RESTING', 'FAULT'] as const;
+const FAULTS = ['none', 'LINK_LOST', 'SENSOR', 'MAX_RUN'] as const;
+const STOPS = ['none', 'tank_full', 'manual', 'link_lost', 'sensor', 'max_run', 'schedule_pause'] as const;
+const STARTS = ['level_low', 'schedule', 'manual_app', 'manual_local'] as const;
+const REJECTS = [
+  'tank_full',
+  'resting',
+  'fault',
+  'node_offline',
+  'level_unknown',
+  'already_running',
+  'not_running',
+  'no_fault',
+  'startup_delay',
+  'pause_window',
+] as const;
+const EVENT_TYPES = [
+  'motor_on',
+  'motor_off',
+  'fault_raised',
+  'fault_cleared',
+  'schedule_skipped',
+  'node_battery_low',
+  'node_offline',
+  'node_online',
+  'device_boot',
+] as const satisfies readonly EventType[];
+
+const infoSchema = z.object({
+  name: str.min(1),
+  tankLitres: num,
+  ownerUid: str.catch(''),
+  model: str.catch(''),
+  fw: str.catch(''),
+  createdAt: num.catch(0),
+});
+
+const stateSchema = z.object({
+  levelPct: numOrNull,
+  distanceCm: numOrNull,
+  motorOn: z.boolean().catch(false),
+  mode: z.enum(MODES).catch('IDLE'),
+  fault: z.enum(FAULTS).catch('none'),
+  lastStop: z.enum(STOPS).catch('none'),
+  lastStart: z.enum(STARTS).nullable().catch(null),
+  motorStartedAt: numOrNull,
+  restEndsAt: numOrNull,
+  nodeOnline: z.boolean().catch(false),
+  nodeBattMv: numOrNull,
+  nodeRssi: numOrNull,
+  nodeSnr: numOrNull,
+  wifiRssi: numOrNull,
+  fw: str.catch(''),
+  updatedAt: num,
+});
+
+const configSchemaLoose = z.object({
+  startPct: num.catch(DEFAULT_CONFIG.startPct),
+  stopPct: num.catch(DEFAULT_CONFIG.stopPct),
+  autoRefill: z.boolean().catch(DEFAULT_CONFIG.autoRefill),
+  fullCm: num.catch(DEFAULT_CONFIG.fullCm),
+  emptyCm: num.catch(DEFAULT_CONFIG.emptyCm),
+  minOffSec: num.catch(DEFAULT_CONFIG.minOffSec),
+  maxRunMin: num.catch(DEFAULT_CONFIG.maxRunMin),
+  updatedAt: num.catch(0),
+  updatedBy: str.catch(''),
+});
+
+const eventSchema = z.object({
+  type: z.enum(EVENT_TYPES),
+  at: num,
+  levelPct: numOrNull.optional(),
+  startReason: z.enum(STARTS).optional().catch(undefined),
+  stopReason: z.enum(STOPS).optional().catch(undefined),
+  ranSec: num.optional().catch(undefined),
+  fault: z.enum(FAULTS).optional().catch(undefined),
+  scheduleId: str.optional().catch(undefined),
+  skipReason: z.enum(REJECTS).optional().catch(undefined),
+  battMv: num.optional().catch(undefined),
+});
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Drops keys whose value is undefined (the database rejects undefined). */
+function compact<T extends object>(o: T): T {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+}
+
+export function parseInfo(v: unknown): DeviceInfo | null {
+  const r = infoSchema.safeParse(v);
+  return r.success ? r.data : null;
+}
+
+export function parseState(v: unknown): DeviceState | null {
+  const r = stateSchema.safeParse(v);
+  return r.success ? r.data : null;
+}
+
+export function parseConfig(v: unknown): DeviceConfig | null {
+  if (!isObject(v)) return null;
+  return configSchemaLoose.parse(v);
+}
+
+/** `/schedules` map → list. Entries that fail validation are skipped. */
+export function parseSchedules(v: unknown): Schedule[] {
+  if (!isObject(v)) return [];
+  const out: Schedule[] = [];
+  for (const [id, raw] of Object.entries(v)) {
+    if (!isObject(raw)) continue;
+    const r = scheduleInputSchema.safeParse(raw);
+    if (!r.success) continue;
+    const updatedAt = typeof raw.updatedAt === 'number' ? raw.updatedAt : 0;
+    out.push(compact({ ...r.data, id, updatedAt }));
+  }
+  return out;
+}
+
+/** `/events` map → newest first (same order as the simulator). */
+export function parseEvents(v: unknown): DeviceEvent[] {
+  if (!isObject(v)) return [];
+  const out: DeviceEvent[] = [];
+  for (const [id, raw] of Object.entries(v)) {
+    const r = eventSchema.safeParse(raw);
+    if (r.success) out.push(compact({ ...r.data, id }) as DeviceEvent);
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+
+/** `/users/{uid}/devices` map → device ids. */
+export function parseDeviceIds(v: unknown): string[] {
+  if (!isObject(v)) return [];
+  return Object.entries(v)
+    .filter(([, on]) => on === true)
+    .map(([id]) => id)
+    .sort();
+}
+
+/** A command's outcome once the controller has answered; null while still pending. */
+export function commandOutcome(v: unknown): CommandResult | null {
+  if (!isObject(v)) return null;
+  const status = v.status;
+  if (status === 'done') return { status: 'done' };
+  if (status === 'rejected') {
+    const reason = REJECTS.includes(v.reason as RejectReason) ? (v.reason as RejectReason) : undefined;
+    return reason ? { status: 'rejected', reason } : { status: 'rejected' };
+  }
+  if (status === 'expired') return { status: 'timeout' };
+  return null;
+}
+
+/** Firebase Auth error code ("auth/…") → the app's login error. */
+export function authErrorCode(code: unknown): AuthErrorCode {
+  switch (typeof code === 'string' ? code.replace(/^auth\//, '') : '') {
+    case 'account-exists-with-different-credential':
+      return 'account_exists';
+    case 'invalid-email':
+      return 'invalid_email';
+    case 'wrong-password':
+    case 'invalid-credential':
+    case 'invalid-login-credentials':
+    case 'user-not-found':
+    case 'user-disabled':
+      return 'wrong_password';
+    case 'too-many-requests':
+    case 'quota-exceeded':
+      return 'too_many_requests';
+    case 'network-request-failed':
+      return 'network';
+    case 'requires-recent-login':
+      return 'reauth_required';
+    default:
+      return 'unknown';
+  }
+}
+
+/** Cloud Functions callable error code (e.g. "already-exists") → the app's service error. */
+export function functionsErrorCode(code: unknown): ServiceErrorCode {
+  switch (typeof code === 'string' ? code.replace(/^functions\//, '') : '') {
+    case 'already-exists':
+      return 'already_owned';
+    case 'permission-denied':
+      return 'invalid_code';
+    case 'not-found':
+      return 'not_found';
+    case 'invalid-argument':
+      return 'validation';
+    case 'unavailable':
+    case 'deadline-exceeded':
+      return 'network';
+    default:
+      return 'unknown';
+  }
+}
+
+/** `devices/{id}/public`: what any signed-in user may know about a tank before claiming it. */
+export function parsePublic(v: unknown): { exists: boolean; claimed: boolean } {
+  if (!isObject(v)) return { exists: false, claimed: false };
+  return { exists: v.exists === true, claimed: v.claimed === true };
+}
+
+/**
+ * The single multi-location update that claims a tank. The database rules accept it only when
+ * the tank has no owner and `claim/{uid}` equals the secret `claimCodes/{id}` (spec 12).
+ * `ts` is the server-timestamp placeholder.
+ */
+export function claimUpdates(
+  uid: string,
+  deviceId: string,
+  claimCode: string,
+  name: string,
+  tankLitres: number,
+  ts: object,
+): Record<string, unknown> {
+  const d = `devices/${deviceId}`;
+  return {
+    [`${d}/info/ownerUid`]: uid,
+    [`${d}/info/name`]: name,
+    [`${d}/info/tankLitres`]: tankLitres,
+    [`${d}/info/claimedAt`]: ts,
+    [`${d}/claim/${uid}`]: claimCode,
+    [`${d}/public/claimed`]: true,
+    [`users/${uid}/devices/${deviceId}`]: true,
+  };
+}
+
+/**
+ * Frees a tank so it can be claimed again (remove tank / delete account): ownership, the
+ * user's link, schedules and history are cleared; settings stay with the tank.
+ */
+export function releaseUpdates(uid: string, deviceId: string): Record<string, unknown> {
+  const d = `devices/${deviceId}`;
+  return {
+    [`${d}/info/ownerUid`]: null,
+    [`${d}/info/claimedAt`]: null,
+    [`${d}/claim/${uid}`]: null,
+    [`${d}/public/claimed`]: false,
+    [`${d}/schedules`]: null,
+    [`${d}/events`]: null,
+    [`users/${uid}/devices/${deviceId}`]: null,
+  };
+}
+
+export { compact as withoutUndefined };

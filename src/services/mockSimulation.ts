@@ -1,0 +1,562 @@
+// Controller simulator — spec section 13. Pure logic, no timers and no React.
+// Driven by MockDeviceService (in-app) and later by tools/fake-controller.ts (phase 3).
+//
+// The world keeps two copies of things, like the real system:
+//   live / appliedConfig / appliedSchedules  → what the controller has in RAM/flash
+//   published / config / schedules / events  → what the cloud (app) sees
+// While "device offline" is on, the controller keeps working but nothing syncs.
+
+import type {
+  CommandName,
+  CommandResult,
+  DeviceConfig,
+  DeviceEvent,
+  DeviceInfo,
+  DeviceState,
+  Fault,
+  RejectReason,
+  Schedule,
+  StartReason,
+  StopReason,
+} from '@/types/aquasense';
+import { DEFAULT_CONFIG } from '@/lib/defaults';
+import { clamp, distanceFromLevel, motorOnRejection } from '@/lib/level';
+import { addDays, hhmmToMinutes, istParts, istStartOfDay } from '@/lib/time';
+import { isInPauseWindow } from '@/lib/validation';
+
+export interface SimOptions {
+  /** Time compression for level physics and timers (1 = rates from the spec). */
+  speed: number;
+  /** Rest time is divided by this ("shortened ×10 in demo"). */
+  restDivisor: number;
+}
+
+export const DEFAULT_SIM_OPTIONS: SimOptions = { speed: 1, restDivisor: 10 };
+
+export const SIM = {
+  fillSecPerPct: 3,
+  drainSecPerPct: 20,
+  startupDelayMs: 10_000,
+  heartbeatMs: 60_000,
+  battMv: 3450,
+  lowBattMv: 3080,
+  nodeRssi: -96,
+  nodeSnr: 7.5,
+  wifiRssi: -62,
+  fw: '1.1.0-sim',
+  model: 'AquaSense 7K',
+  maxEvents: 500,
+} as const;
+
+export { DEFAULT_CONFIG };
+
+export interface SimHidden {
+  trueLevel: number;
+  bootAt: number;
+  lastTickAt: number;
+  lastScheduleMinute: number | null;
+  /** Newly claimed device that has not been connected to Wi-Fi yet. */
+  awaitingSetup: boolean;
+  deviceOffline: boolean;
+  nodeOffline: boolean;
+  levelUnknown: boolean;
+  lowBattery: boolean;
+  lowBattReported: boolean;
+  eventSeq: number;
+}
+
+export interface SimWorld {
+  deviceId: string;
+  opts: SimOptions;
+  info: DeviceInfo;
+  live: DeviceState;
+  published: DeviceState | null;
+  config: DeviceConfig;
+  appliedConfig: DeviceConfig;
+  schedules: Schedule[];
+  appliedSchedules: Schedule[];
+  events: DeviceEvent[]; // oldest first
+  pendingEvents: DeviceEvent[];
+  hidden: SimHidden;
+  /** Bumped whenever the corresponding cloud copy changes; lets the service know what to emit. */
+  versions: { state: number; events: number; config: number; schedules: number; info: number };
+}
+
+export interface CreateWorldParams {
+  deviceId: string;
+  name: string;
+  tankLitres: number;
+  ownerUid: string;
+  now: number;
+  initialLevel?: number;
+  /** ms after `now` before the controller first reports (simulates Wi-Fi setup). */
+  firstReportDelayMs?: number;
+  opts?: Partial<SimOptions>;
+}
+
+export function createWorld(p: CreateWorldParams): SimWorld {
+  const opts = { ...DEFAULT_SIM_OPTIONS, ...p.opts };
+  const config: DeviceConfig = { ...DEFAULT_CONFIG, updatedAt: p.now, updatedBy: p.ownerUid };
+  const level = p.initialLevel ?? 55;
+  const bootAt = p.now + (p.firstReportDelayMs ?? 0);
+  const live: DeviceState = {
+    levelPct: Math.round(level),
+    distanceCm: Math.round(distanceFromLevel(level, config.fullCm, config.emptyCm)),
+    motorOn: false,
+    mode: 'STARTUP_DELAY',
+    fault: 'none',
+    lastStop: 'none',
+    lastStart: null,
+    motorStartedAt: null,
+    restEndsAt: null,
+    nodeOnline: true,
+    nodeBattMv: SIM.battMv,
+    nodeRssi: SIM.nodeRssi,
+    nodeSnr: SIM.nodeSnr,
+    wifiRssi: SIM.wifiRssi,
+    fw: SIM.fw,
+    updatedAt: bootAt,
+  };
+  const w: SimWorld = {
+    deviceId: p.deviceId,
+    opts,
+    info: {
+      name: p.name,
+      tankLitres: p.tankLitres,
+      ownerUid: p.ownerUid,
+      model: SIM.model,
+      fw: SIM.fw,
+      createdAt: p.now,
+    },
+    live,
+    published: null,
+    config,
+    appliedConfig: { ...config },
+    schedules: [],
+    appliedSchedules: [],
+    events: [],
+    pendingEvents: [],
+    hidden: {
+      trueLevel: level,
+      bootAt,
+      lastTickAt: p.now,
+      lastScheduleMinute: null,
+      awaitingSetup: (p.firstReportDelayMs ?? 0) > 0,
+      deviceOffline: false,
+      nodeOffline: false,
+      levelUnknown: false,
+      lowBattery: false,
+      lowBattReported: false,
+      eventSeq: 0,
+    },
+    versions: { state: 0, events: 0, config: 0, schedules: 0, info: 0 },
+  };
+  if (!w.hidden.awaitingSetup) {
+    pushEvent(w, { type: 'device_boot', at: p.now, levelPct: live.levelPct });
+    publish(w, p.now);
+  }
+  return w;
+}
+
+// ---------------------------------------------------------------------------
+// Events
+
+function pushEvent(w: SimWorld, e: Omit<DeviceEvent, 'id'>): void {
+  w.hidden.eventSeq += 1;
+  const ev: DeviceEvent = { id: `${e.at}-${w.hidden.eventSeq}`, ...e };
+  if (!cloudReachable(w)) w.pendingEvents.push(ev);
+  else {
+    w.events.push(ev);
+    trimEvents(w);
+    w.versions.events += 1;
+  }
+}
+
+function cloudReachable(w: SimWorld): boolean {
+  return !w.hidden.deviceOffline && !w.hidden.awaitingSetup;
+}
+
+function trimEvents(w: SimWorld): void {
+  if (w.events.length > SIM.maxEvents) w.events.splice(0, w.events.length - SIM.maxEvents);
+}
+
+// ---------------------------------------------------------------------------
+// Motor transitions
+
+function restMs(w: SimWorld): number {
+  return (w.appliedConfig.minOffSec * 1000) / w.opts.restDivisor / w.opts.speed;
+}
+
+function startMotor(w: SimWorld, reason: StartReason, now: number, scheduleId?: string): void {
+  const s = w.live;
+  s.motorOn = true;
+  s.mode = 'RUNNING';
+  s.motorStartedAt = now;
+  s.lastStart = reason;
+  s.restEndsAt = null;
+  pushEvent(w, {
+    type: 'motor_on',
+    at: now,
+    levelPct: s.levelPct,
+    startReason: reason,
+    ...(scheduleId ? { scheduleId } : {}),
+  });
+}
+
+function stopMotor(w: SimWorld, reason: StopReason, now: number): void {
+  const s = w.live;
+  if (!s.motorOn) return;
+  const ranSec = Math.round((now - (s.motorStartedAt ?? now)) / 1000);
+  s.motorOn = false;
+  s.motorStartedAt = null;
+  s.lastStop = reason;
+  s.restEndsAt = now + restMs(w);
+  s.mode = 'RESTING';
+  pushEvent(w, { type: 'motor_off', at: now, levelPct: s.levelPct, stopReason: reason, ranSec });
+}
+
+const FAULT_STOP: Record<Exclude<Fault, 'none'>, StopReason> = {
+  LINK_LOST: 'link_lost',
+  SENSOR: 'sensor',
+  MAX_RUN: 'max_run',
+};
+
+function raiseFault(w: SimWorld, fault: Exclude<Fault, 'none'>, now: number): void {
+  stopMotor(w, FAULT_STOP[fault], now);
+  w.live.mode = 'FAULT';
+  w.live.fault = fault;
+  pushEvent(w, { type: 'fault_raised', at: now, fault, levelPct: w.live.levelPct });
+}
+
+function clearFault(w: SimWorld, now: number): void {
+  const fault = w.live.fault;
+  w.live.fault = 'none';
+  const resting = w.live.restEndsAt != null && w.live.restEndsAt > now;
+  w.live.mode = resting ? 'RESTING' : 'IDLE';
+  if (!resting) w.live.restEndsAt = null;
+  pushEvent(w, { type: 'fault_cleared', at: now, fault, levelPct: w.live.levelPct });
+}
+
+function pauseNow(w: SimWorld, now: number): boolean {
+  const { day, minute } = istParts(now);
+  return isInPauseWindow(w.appliedSchedules, day, minute);
+}
+
+// ---------------------------------------------------------------------------
+// Tick
+
+/** Advance the simulation to `now`. Safe to call at any rate. */
+export function tick(w: SimWorld, now: number): void {
+  const h = w.hidden;
+  const s = w.live;
+  const cfg = w.appliedConfig;
+
+  // Not yet installed / powered: nothing happens until bootAt.
+  if (now < h.bootAt) {
+    h.lastTickAt = now;
+    return;
+  }
+  if (h.awaitingSetup) {
+    // first report after the Wi-Fi setup delay
+    h.awaitingSetup = false;
+    pushEvent(w, { type: 'device_boot', at: now, levelPct: s.levelPct });
+  }
+
+  const dtSec = (Math.max(0, now - h.lastTickAt) / 1000) * w.opts.speed;
+  h.lastTickAt = now;
+
+  // 1. Physics
+  const rate = s.motorOn ? 1 / SIM.fillSecPerPct : -1 / SIM.drainSecPerPct;
+  h.trueLevel = clamp(h.trueLevel + rate * dtSec, 0, 100);
+
+  // 2. Tank Node / sensor
+  const wasNodeOnline = s.nodeOnline;
+  s.nodeOnline = !h.nodeOffline;
+  if (wasNodeOnline && !s.nodeOnline) pushEvent(w, { type: 'node_offline', at: now });
+  if (!wasNodeOnline && s.nodeOnline) pushEvent(w, { type: 'node_online', at: now });
+  if (s.nodeOnline) {
+    if (h.levelUnknown) {
+      s.levelPct = null;
+      s.distanceCm = null;
+    } else {
+      s.levelPct = Math.round(h.trueLevel);
+      s.distanceCm = Math.round(distanceFromLevel(h.trueLevel, cfg.fullCm, cfg.emptyCm));
+    }
+    s.nodeBattMv = h.lowBattery ? SIM.lowBattMv : SIM.battMv;
+    s.nodeRssi = SIM.nodeRssi;
+    s.nodeSnr = SIM.nodeSnr;
+    if (h.lowBattery && !h.lowBattReported) {
+      h.lowBattReported = true;
+      pushEvent(w, { type: 'node_battery_low', at: now, battMv: s.nodeBattMv });
+    }
+    if (!h.lowBattery) h.lowBattReported = false;
+  }
+
+  // 3. State machine
+  switch (s.mode) {
+    case 'STARTUP_DELAY':
+      if (now - h.bootAt >= SIM.startupDelayMs / w.opts.speed) s.mode = 'IDLE';
+      break;
+    case 'RUNNING': {
+      const ranMin = ((now - (s.motorStartedAt ?? now)) / 60_000) * w.opts.speed;
+      if (!s.nodeOnline) raiseFault(w, 'LINK_LOST', now);
+      else if (s.levelPct == null) raiseFault(w, 'SENSOR', now);
+      else if (s.levelPct >= cfg.stopPct) stopMotor(w, 'tank_full', now);
+      else if (ranMin >= cfg.maxRunMin) raiseFault(w, 'MAX_RUN', now);
+      break;
+    }
+    case 'FAULT':
+      if (s.fault === 'LINK_LOST' && s.nodeOnline) clearFault(w, now);
+      else if (s.fault === 'SENSOR' && s.nodeOnline && s.levelPct != null) clearFault(w, now);
+      break;
+    case 'RESTING':
+      if (s.restEndsAt == null || now >= s.restEndsAt) {
+        s.mode = 'IDLE';
+        s.restEndsAt = null;
+      }
+      break;
+    case 'IDLE':
+      break;
+  }
+
+  // 3b. Level-based auto refill (outside pause windows)
+  if (
+    s.mode === 'IDLE' &&
+    cfg.autoRefill &&
+    s.nodeOnline &&
+    s.levelPct != null &&
+    s.levelPct <= cfg.startPct &&
+    !pauseNow(w, now)
+  ) {
+    startMotor(w, 'level_low', now);
+  }
+
+  // 4. Schedules (once per IST minute; missed minutes are not run later)
+  const epochMinute = Math.floor(now / 60_000);
+  if (h.lastScheduleMinute !== epochMinute) {
+    h.lastScheduleMinute = epochMinute;
+    runSchedules(w, now);
+  }
+
+  // 5. Sync with cloud
+  if (cloudReachable(w)) publish(w, now);
+}
+
+function runSchedules(w: SimWorld, now: number): void {
+  const { day, minute } = istParts(now);
+  for (const sc of w.appliedSchedules) {
+    if (sc.type !== 'fill' || !sc.enabled || !sc.time || !sc.days.includes(day)) continue;
+    if (hhmmToMinutes(sc.time) !== minute) continue;
+    const reason = motorOnRejection(w.live, w.appliedConfig, now, pauseNow(w, now));
+    if (reason) {
+      pushEvent(w, {
+        type: 'schedule_skipped',
+        at: now,
+        scheduleId: sc.id,
+        skipReason: reason,
+        levelPct: w.live.levelPct,
+      });
+    } else {
+      startMotor(w, 'schedule', now, sc.id);
+    }
+  }
+}
+
+function sameState(a: DeviceState, b: DeviceState): boolean {
+  for (const k of Object.keys(a) as (keyof DeviceState)[]) {
+    if (k === 'updatedAt') continue;
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
+/** Push controller state to the cloud: on change, on heartbeat, or when config was just applied. */
+function publish(w: SimWorld, now: number): void {
+  let force = false;
+  if (JSON.stringify(w.appliedConfig) !== JSON.stringify(w.config)) {
+    w.appliedConfig = { ...w.config };
+    force = true;
+  }
+  if (JSON.stringify(w.appliedSchedules) !== JSON.stringify(w.schedules)) {
+    w.appliedSchedules = w.schedules.map((x) => ({ ...x, days: [...x.days] }));
+    force = true;
+  }
+  if (w.pendingEvents.length) {
+    w.events.push(...w.pendingEvents);
+    w.pendingEvents = [];
+    trimEvents(w);
+    w.versions.events += 1;
+  }
+  if (w.info.fw !== w.live.fw) {
+    w.info = { ...w.info, fw: w.live.fw };
+    w.versions.info += 1;
+  }
+  const prev = w.published;
+  if (force || !prev || !sameState(prev, w.live) || now - prev.updatedAt >= SIM.heartbeatMs) {
+    w.published = { ...w.live, updatedAt: now };
+    w.versions.state += 1;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Commands and writes from the app
+
+/**
+ * Apply a command as the controller would. Returns null when the controller can't be reached
+ * (device offline) — the caller treats that as a timeout.
+ */
+export function applyCommand(w: SimWorld, cmd: CommandName, now: number): CommandResult | null {
+  if (!cloudReachable(w) || now < w.hidden.bootAt) return null;
+  tick(w, now);
+  const s = w.live;
+  let reason: RejectReason | null = null;
+  switch (cmd) {
+    case 'motor_on':
+      reason = motorOnRejection(s, w.appliedConfig, now, pauseNow(w, now));
+      if (!reason) startMotor(w, 'manual_app', now);
+      break;
+    case 'motor_off':
+      if (!s.motorOn) reason = 'not_running';
+      else stopMotor(w, 'manual', now);
+      break;
+    case 'reset_fault':
+      if (s.mode !== 'FAULT') reason = 'no_fault';
+      else if (s.fault === 'LINK_LOST' && w.hidden.nodeOffline) reason = 'fault';
+      else if (s.fault === 'SENSOR' && w.hidden.levelUnknown) reason = 'fault';
+      else clearFault(w, now);
+      break;
+  }
+  publish(w, now);
+  return reason ? { status: 'rejected', reason } : { status: 'done' };
+}
+
+export function writeConfig(w: SimWorld, config: DeviceConfig): void {
+  w.config = { ...config };
+  w.versions.config += 1;
+}
+
+export function writeSchedules(w: SimWorld, schedules: Schedule[]): void {
+  w.schedules = schedules.map((x) => ({ ...x, days: [...x.days] }));
+  w.versions.schedules += 1;
+}
+
+export function writeInfo(
+  w: SimWorld,
+  patch: Partial<Pick<DeviceInfo, 'name' | 'tankLitres'>>,
+): void {
+  w.info = { ...w.info, ...patch };
+  w.versions.info += 1;
+}
+
+// ---------------------------------------------------------------------------
+// Debug controls (section 13 hidden menu)
+
+export type DebugFlag = 'deviceOffline' | 'nodeOffline' | 'levelUnknown' | 'lowBattery';
+
+export function setDebugFlag(w: SimWorld, flag: DebugFlag, value: boolean, now: number): void {
+  tick(w, now);
+  w.hidden[flag] = value;
+  tick(w, now);
+}
+
+/** Force a fault right now, regardless of motor state. */
+export function forceFault(w: SimWorld, fault: Exclude<Fault, 'none'>, now: number): void {
+  tick(w, now);
+  if (fault === 'LINK_LOST') w.hidden.nodeOffline = true;
+  if (fault === 'SENSOR') w.hidden.levelUnknown = true;
+  if (w.live.mode !== 'FAULT') raiseFault(w, fault, now);
+  tick(w, now);
+}
+
+export function setLevel(w: SimWorld, pct: number, now: number): void {
+  tick(w, now);
+  w.hidden.trueLevel = clamp(pct, 0, 100);
+  tick(w, now);
+}
+
+/** Simulate a power cut and restore: motor off, STARTUP_DELAY, device_boot event. */
+export function reboot(w: SimWorld, now: number): void {
+  tick(w, now);
+  const s = w.live;
+  s.motorOn = false;
+  s.motorStartedAt = null;
+  s.restEndsAt = null;
+  s.fault = 'none';
+  s.mode = 'STARTUP_DELAY';
+  w.hidden.bootAt = now;
+  pushEvent(w, { type: 'device_boot', at: now, levelPct: s.levelPct });
+  tick(w, now);
+}
+
+export function isInFault(w: SimWorld): boolean {
+  return w.live.mode === 'FAULT';
+}
+
+// ---------------------------------------------------------------------------
+// Demo history (so the History tab has something to show on first launch)
+
+/** Deterministic pseudo-random in [0,1) from an integer seed. */
+function rand(seed: number): number {
+  const x = Math.sin(seed * 9301 + 49297) * 233280;
+  return x - Math.floor(x);
+}
+
+export function seedHistory(w: SimWorld, now: number, fillScheduleId?: string): void {
+  const today = istStartOfDay(now);
+  const out: Omit<DeviceEvent, 'id'>[] = [];
+  for (let d = 6; d >= 1; d--) {
+    const dayStart = addDays(today, -d);
+    // 6:00 AM scheduled fill (skipped on Sunday-ish day 3 because tank was full)
+    const sixAm = dayStart + 6 * 3_600_000;
+    if (d === 3) {
+      out.push({
+        type: 'schedule_skipped',
+        at: sixAm,
+        scheduleId: fillScheduleId,
+        skipReason: 'tank_full',
+        levelPct: 96,
+      });
+    } else {
+      const lvl = 25 + Math.round(rand(d) * 20);
+      const ranSec = Math.round((95 - lvl) * 12 + rand(d + 10) * 60);
+      out.push({
+        type: 'motor_on',
+        at: sixAm,
+        startReason: 'schedule',
+        scheduleId: fillScheduleId,
+        levelPct: lvl,
+      });
+      out.push({
+        type: 'motor_off',
+        at: sixAm + ranSec * 1000,
+        stopReason: 'tank_full',
+        ranSec,
+        levelPct: 95,
+      });
+    }
+    // afternoon level-based refill
+    const pm = dayStart + (14 + Math.round(rand(d + 20) * 4)) * 3_600_000;
+    const ranPm = 600 + Math.round(rand(d + 30) * 600);
+    out.push({ type: 'motor_on', at: pm, startReason: 'level_low', levelPct: 30 });
+    out.push({
+      type: 'motor_off',
+      at: pm + ranPm * 1000,
+      stopReason: 'tank_full',
+      ranSec: ranPm,
+      levelPct: 95,
+    });
+    if (d === 4) {
+      const t = dayStart + 19 * 3_600_000;
+      out.push({ type: 'node_offline', at: t });
+      out.push({ type: 'node_online', at: t + 7 * 60_000 });
+    }
+    if (d === 2) {
+      out.push({ type: 'device_boot', at: dayStart + 11 * 3_600_000, levelPct: 61 });
+      out.push({ type: 'node_battery_low', at: dayStart + 21 * 3_600_000, battMv: 3120 });
+    }
+  }
+  out.sort((a, b) => a.at - b.at);
+  const seeded: DeviceEvent[] = out.map((e, i) => ({ id: `seed-${i}`, ...e }));
+  w.events = [...seeded, ...w.events];
+  w.versions.events += 1;
+}
