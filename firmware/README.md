@@ -4,14 +4,20 @@ Two boards talk over LoRa (433 MHz) using protocol **AQ1**:
 
 | Board | Folder | Version | Job |
 |---|---|---|---|
-| Motor Controller | `controller/controller.ino` | 1.1.1 | Next to the pump. Converts distance to level %, switches the relay, applies all protections. |
+| Motor Controller | `controller/controller.ino` | 1.4.0 | Next to the pump. Converts distance to level %, switches the relay, applies all protections. |
 | Tank Node | `tank-node/tank-node.ino` | 1.1.1 | On the tank lid. Measures the distance, sends it, sleeps. |
 
-Build with Arduino IDE / `arduino-cli`. Board: **ESP32 Dev Module** (classic ESP32 / ESP32-WROOM, core `esp32:esp32` 3.x). Library: **LoRa** by Sandeep Mistry.
+Build with Arduino IDE / `arduino-cli`. Board: **ESP32 Dev Module** (classic ESP32 / ESP32-WROOM, core `esp32:esp32` 3.x). Libraries: **LoRa** by Sandeep Mistry, **ArduinoJson** 7 (controller).
+
+The controller needs **Partition Scheme: Minimal SPIFFS (1.9MB APP with OTA)**: with the Firebase sync it no longer
+fits the default 1.2 MB app space. Saved settings, pairing and Wi-Fi are kept when you switch (same NVS location).
+It also needs `controller/cloud_config.h` (not in git): copy `cloud_config.example.h` and fill it from
+`firebase/dev` and `firebase/prod` `google-services.json` as the file explains.
 
 ```bash
-arduino-cli compile --fqbn esp32:esp32:esp32 firmware/controller
+arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs firmware/controller
 arduino-cli compile --fqbn esp32:esp32:esp32 firmware/tank-node
+# flash: add  --upload -p /dev/cu.usbserial-XXXX  (find the port with: arduino-cli board list)
 ```
 
 ---
@@ -158,33 +164,67 @@ States: `SETUP → STARTUP_DELAY → IDLE → RUNNING → RESTING → IDLE`, wit
   - **MAX_RUN** latches. A latched fault survives a power cut and needs `reset`.
 - **After a power cut:** waits `restore` seconds (default 60). It resumes an interrupted fill if the tank is still below STOP.
 
-### Phone setup (controller v1.2.0)
+### Phone setup (controller v1.2.0+)
 
 At the factory or on the bench, flash the controller, read the sensor ID from the tank node's
 Serial output, and pair by exact ID (`pair <sensor ID>`). Verify that the expected sensor reports
 and leave the controller uncommissioned. For each kit:
 
-1. Assign a unique controller ID (`AQS-` followed by six hex characters) and register it with
-   `tools/register-device.mjs` in the intended Firebase project. Put the controller ID and claim
-   code in the label QR so **Add Device** can claim it.
-2. Generate a separate per-device hotspot password (`openssl rand -hex 8`). In the controller's
-   Serial console, run `provision AQS-0A1B2C <hotspot password>` using the actual assigned ID.
-   Print the setup password on the same controller label. Do not reuse the claim code as this password.
-3. On the customer's phone, scan the label in AquaSense. Join `AquaSense-0A1B2C` using the setup
-   password and open `http://192.168.4.1` in the browser (or tap **Open controller setup** in the app).
-   Enter the name and password of the home 2.4 GHz network. The page tests the Wi-Fi connection
-   before storing the credentials.
-4. On the same page, confirm the factory-paired sensor is reporting, enter the empty/full distances
-   and estimated fill time, and save. Automatic refill is opt-in. Close the hotspot, reconnect the
-   phone to home Wi-Fi, and return to the app. The hotspot also times out after 15 minutes.
+1. Assign a unique controller ID (`AQS-` followed by six hex characters) and register it:
+   `node tools/register-device.mjs AQS-0A1B2C --project <dev or prod project>`. It prints the label
+   (controller ID, claim code, setup Wi-Fi password) and one `provision ...` line. Put the controller ID
+   and claim code in the label QR so **Add Device** can claim it.
+2. Paste the `provision ...` line into the controller's Serial console, then `reboot`. It stores the
+   hotspot password and the controller's own Firebase login (account `device_<ID>`; never print it on
+   the label). Running the tool again makes a new login: provision the controller again.
+3. On the customer's phone, scan the label QR in AquaSense (it carries the ID, claim code and setup
+   password; `register-device.mjs` prints the exact QR text). Tap **Connect controller to Wi-Fi**: on
+   Android 10+ the app joins `AquaSense-0A1B2C` by itself (Android asks once), the controller lists
+   the 2.4 GHz networks it can see, the customer picks one and types its password, the controller
+   tests it, and the phone returns to its normal internet. No browser.
+   Older Android / iPhone: join `AquaSense-0A1B2C` in phone settings and open `http://192.168.4.1`.
+
+   **App interface on the hotspot (firmware 1.4.0):** `GET /api/info`, `GET /api/scan` (answers
+   `{scanning:true}` until the controller's own scan is done), `POST /api/wifi {ssid,password}` then
+   `GET /api/wifi` (`testing` → `connected`/`failed`), `POST /api/finish` (closes the hotspot once home
+   Wi-Fi works). Every call needs the phone on the hotspot and header `X-AquaSense-Key: <setup password>`,
+   so a web page in the phone's browser cannot change the Wi-Fi. Like the page, it only answers while
+   the pump is off.
+4. Close the hotspot, reconnect the phone to home Wi-Fi and return to the app. When the controller
+   reports, **Add tank** offers **Set up tank** (also on Home and More until done): sensor check with
+   the live distance → empty → full → fill time → start/stop and auto refill → **Activate**. The app
+   sends one `activate` command; the controller runs the same checks as the setup page
+   (`commissionTank()`: paired sensor, fresh reading, limits, reading not beyond empty) and only then
+   allows the pump. Automatic refill is opt-in.
+   **Backup without internet:** the setup page still has the same tank setup, folded under
+   "Set up the tank here instead". The hotspot times out after 15 minutes.
 
 To change routers, power-cycle the controller when the pump is off and open the setup page again
 from **More → Connect to Wi-Fi**. A Wi-Fi change does not overwrite calibration. Tank control does
 not depend on Wi-Fi. The ESP32 setup page currently uses English. Before installing on a live pump,
 bench-test joining, wrong passwords, sensor loss, calibration, automatic refill and a reboot.
 
-Still to come: Firebase sync with the app (home Wi-Fi connection alone does not enable remote
-control), fill schedules and pause windows, and OTA updates.
+### Firebase sync (controller v1.3.0)
+
+Once provisioned and on home Wi-Fi, the controller signs in as `device_<ID>` and keeps the app up to date
+(`status` shows a **Cloud** line: `connected`, `waiting for home Wi-Fi`, or what is wrong):
+
+- **Live state** on every change and every 60 s (level, pump, mode, fault, sensor signal and battery).
+- **History events**: pump on/off with reason, faults raised/cleared, sensor offline/online, battery low, boot.
+- **Commands** from the app (start, stop, reset) arrive over a live stream and go through the same checks
+  as the Serial `on`/`off`/`reset`. Commands older than 30 s are marked expired.
+- **Settings**: a change on the controller (setup page, `set`, `calib`, `setup`, `factory`) is sent to the app;
+  a change in the app is checked with the same limits and applied within 30 s. If the controller rejects it
+  (for example max run under 3 min with the no-flow check), it sends its own settings back.
+- **New tank in the app:** the first time a provisioned controller connects, its own settings win, so the
+  customer sees what was saved on the setup page as soon as the tank is added. A controller that is not set
+  up yet (or after `factory`) shares no settings, and the app shows "Waiting for the controller's settings"
+  and does not allow changes until setup is saved.
+
+All network work runs on the ESP32's second core, so pump control and safety never wait for Wi-Fi or
+Firebase. Without internet the tank keeps working; events made offline are sent later (up to 24).
+
+Still to come: fill schedules and pause windows (Stage B), and OTA updates.
 
 ---
 

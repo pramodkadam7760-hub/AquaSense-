@@ -52,3 +52,9 @@ service-account*.json
 /android
 
 # Firebase app config files (one set per project, see docs/FIREBASE_SETUP.md)
+
+# Private business documents and controller settings: never uploaded to EAS
+/docs/INVESTOR_PITCH_AQUASENSE.md
+/reports/
+/research_notes/
+firmware/controller/cloud_config.h

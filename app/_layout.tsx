@@ -87,6 +87,8 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="tank" />
             <Stack.Screen name="add-device" />
+            <Stack.Screen name="tank-setup" />
+            <Stack.Screen name="controller-wifi" />
             <Stack.Screen name="schedule-edit" />
             <Stack.Screen name="settings-advanced" />
             <Stack.Screen name="notifications-settings" />

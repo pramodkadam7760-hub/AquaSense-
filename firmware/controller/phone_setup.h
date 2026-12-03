@@ -1,12 +1,18 @@
 #pragma once
 
 // Included after the controller's config, radio and state machine definitions.
+#include <algorithm>
+#include <vector>
+
 static WebServer setupServer(80);
 static bool setupAp = false;
 static unsigned long setupDeadline = 0;
 static unsigned long wifiDeadline = 0;
 static String setupNonce;
 static const char* wifiMessage = "";
+static const char* wifiResult = "idle";       // app API: idle | testing | connected | failed
+static String setupKey;                       // hotspot password: the app sends it with every API call
+static String setupId;                        // "AQS-0A1B2C"
 
 struct SetupNetwork {
   char ssid[33];
@@ -20,14 +26,25 @@ static bool hexText(const String& value, unsigned int length) {
          strspn(value.c_str(), "0123456789abcdef") == length;
 }
 
+// provision <id> <hotspot key> [dev|prod <Firebase login>]  (line printed by tools/register-device.mjs)
 static void provisionPhoneSetup(const String& args) {
-  int split = args.indexOf(' ');
-  if (split < 0) { LOG("[SETUP] Use provision aqs-0a1b2c <16 lowercase hex characters>"); return; }
-  String id = args.substring(0, split);
-  String key = args.substring(split + 1);
+  String part[5];
+  int count = 0, from = 0;
+  while (count < 5 && from < (int)args.length()) {
+    int sp = args.indexOf(' ', from);
+    if (sp < 0) sp = args.length();
+    if (sp > from) part[count++] = args.substring(from, sp);
+    from = sp + 1;
+  }
+  if (count != 2 && count != 4) {
+    LOG("[SETUP] Use the provision line printed by tools/register-device.mjs"); return;
+  }
+  String id = part[0];
+  String key = part[1];
   if (!id.startsWith("aqs-") || !hexText(id.substring(4), 6) || !hexText(key, 16)) {
     LOG("[SETUP] Invalid controller ID or hotspot password"); return;
   }
+  if (count == 4 && !cloudProvision(part[2], part[3])) return;
   id.toUpperCase();
   struct { char id[11]; char key[17]; } label = {};
   id.toCharArray(label.id, sizeof(label.id));
@@ -74,9 +91,18 @@ static void setupPage(const char* message = "") {
               "<label>Wi-Fi password <input name=password type=password maxlength=63 autocomplete=off></label>"
               "<button>Connect</button></form>");
   }
-  html += F("</section><section><h2>2. Check tank sensor and set levels</h2>");
+  bool homeWifi = savedNetwork.ssid[0] && WiFi.status() == WL_CONNECTED && !wifiDeadline;
+  if (homeWifi && !cfg.commissioned)
+    html += F("<p><b>Next:</b> close this page, reconnect your phone to home Wi-Fi and open AquaSense. "
+              "The app guides you through the tank setup.</p>");
+  html += F("</section><section>");
   if (cfg.commissioned) {
-    html += F("<p>Tank setup is already saved. Changing Wi-Fi keeps your tank settings.</p>");
+    html += F("<h2>2. Tank</h2><p>Tank setup is already saved. Changing Wi-Fi keeps your tank settings.</p>");
+  } else {
+    html += F("<details><summary>Set up the tank here instead (only if the app cannot connect)</summary>");
+  }
+  if (cfg.commissioned) {
+    // already said above
   } else if (!cfg.nodeId) {
     html += F("<p>No factory-paired sensor. Contact the installer.</p>");
   } else if (!validSetupReading()) {
@@ -103,8 +129,9 @@ static void setupPage(const char* message = "") {
     html += String(setupDistanceCm, 1);
     html += F(")/(e-s))))+'%':'';};</script>");
   }
+  if (!cfg.commissioned) html += F("</details>");
   html += F("</section>");
-  if (cfg.commissioned && !wifiDeadline) {
+  if ((cfg.commissioned || homeWifi) && !wifiDeadline) {
     html += String("<form method=post action='/finish'><input type=hidden name=nonce value='") +
             setupNonce + "'><button>Close setup hotspot</button></form>";
   }
@@ -114,26 +141,125 @@ static void setupPage(const char* message = "") {
   setupServer.send(200, "text/html; charset=utf-8", html);
 }
 
-static void setupWifi() {
-  if (!setupRequestAllowed()) return;
-  if (wifiDeadline) { setupPage("A connection test is already running."); return; }
-  String ssid = setupServer.arg("ssid");
-  String password = setupServer.arg("password");
+// Starts a 25 s test of a home Wi-Fi (page and app). Saved only if it connects.
+// Returns nullptr when the test started, else a message for the page.
+static const char* beginWifiTest(const String& ssid, const String& password) {
+  if (wifiDeadline) return "A connection test is already running.";
   if (!ssid.length() || ssid.length() > 32 || password.length() > 63 ||
-      (password.length() && password.length() < 8)) {
-    setupPage("Check the Wi-Fi name and password."); return;
-  }
+      (password.length() && password.length() < 8))
+    return "Check the Wi-Fi name and password.";
   ssid.toCharArray(pendingNetwork.ssid, sizeof(pendingNetwork.ssid));
   password.toCharArray(pendingNetwork.password, sizeof(pendingNetwork.password));
   if (WiFi.status() == WL_CONNECTED && !WiFi.disconnect(false, false, 500)) {
     pendingNetwork = {};
-    setupPage("Could not start the connection test. Please try again.");
-    return;
+    return "Could not start the connection test. Please try again.";
   }
   WiFi.begin(pendingNetwork.ssid, pendingNetwork.password);
   wifiDeadline = millis() + 25000UL;
   wifiMessage = "Connecting. Wait a few seconds, then check the connection.";
-  setupPage();
+  wifiResult = "testing";
+  return nullptr;
+}
+
+static void setupWifi() {
+  if (!setupRequestAllowed()) return;
+  const char* error = beginWifiTest(setupServer.arg("ssid"), setupServer.arg("password"));
+  setupPage(error ? error : "");
+}
+
+// ---- JSON API for the AquaSense app (Wi-Fi setup without a browser) ------------------------
+// Only for phones on this hotspot, and only with the hotspot password in X-AquaSense-Key
+// (a web page in the phone's browser cannot add that header, so it cannot change the Wi-Fi).
+static void apiSend(int code, JsonDocument& doc) {
+  String out;
+  serializeJson(doc, out);
+  setupServer.sendHeader("Cache-Control", "no-store");
+  setupServer.send(code, "application/json", out);
+}
+static void apiError(int code, const char* error) {
+  JsonDocument doc;
+  doc["error"] = error;
+  apiSend(code, doc);
+}
+static bool apiAllowed() {
+  if (setupServer.client().localIP() != WiFi.softAPIP()) { apiError(403, "join_setup_wifi"); return false; }
+  if (!setupKey.length() || setupServer.header("X-AquaSense-Key") != setupKey) {
+    apiError(401, "wrong_key"); return false;
+  }
+  return true;
+}
+static bool homeWifiConnected() {
+  return savedNetwork.ssid[0] && WiFi.status() == WL_CONNECTED && WiFi.SSID() == savedNetwork.ssid;
+}
+
+static void apiInfo() {
+  if (!apiAllowed()) return;
+  JsonDocument doc;
+  doc["id"] = setupId;
+  doc["fw"] = FW_VERSION;
+  doc["setupDone"] = cfg.commissioned != 0;
+  doc["sensorPaired"] = cfg.nodeId != 0;
+  if (validSetupReading()) doc["distanceCm"] = lroundf(setupDistanceCm); else doc["distanceCm"] = nullptr;
+  doc["wifi"]["ssid"] = savedNetwork.ssid;
+  doc["wifi"]["connected"] = homeWifiConnected();
+  apiSend(200, doc);
+}
+
+// The controller scans (it only sees 2.4 GHz networks, the ones it can join). The first call starts
+// a scan and answers {scanning:true}; the app asks again until the list comes back.
+static void apiScan() {
+  if (!apiAllowed()) return;
+  JsonDocument doc;
+  int n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_FAILED) WiFi.scanNetworks(true, false);
+  if (n < 0) { doc["scanning"] = true; apiSend(200, doc); return; }
+  std::vector<int> order;
+  for (int i = 0; i < n; i++) order.push_back(i);
+  std::sort(order.begin(), order.end(), [](int a, int b) { return WiFi.RSSI(a) > WiFi.RSSI(b); });
+  doc["scanning"] = false;
+  JsonArray list = doc["networks"].to<JsonArray>();
+  for (int i : order) {
+    String name = WiFi.SSID(i);
+    if (!name.length()) continue;                 // hidden network
+    bool seen = false;
+    for (JsonObject x : list) seen |= name == (const char*)x["ssid"];
+    if (seen) continue;                           // same name on several access points: strongest
+    JsonObject x = list.add<JsonObject>();
+    x["ssid"] = name;
+    x["rssi"] = WiFi.RSSI(i);
+    x["secure"] = WiFi.encryptionType(i) != WIFI_AUTH_OPEN;
+    if (list.size() >= 20) break;
+  }
+  WiFi.scanDelete();
+  apiSend(200, doc);
+}
+
+static void apiWifiPost() {
+  if (!apiAllowed()) return;
+  JsonDocument body;
+  if (deserializeJson(body, setupServer.arg("plain"))) { apiError(400, "bad_request"); return; }
+  const char* error = beginWifiTest(String(body["ssid"] | ""), String(body["password"] | ""));
+  if (error) { apiError(wifiDeadline ? 409 : 400, wifiDeadline ? "busy" : "invalid"); return; }
+  JsonDocument doc;
+  doc["state"] = wifiResult;
+  apiSend(200, doc);
+}
+
+static void apiWifiGet() {
+  if (!apiAllowed()) return;
+  JsonDocument doc;
+  doc["state"] = (!strcmp(wifiResult, "idle") && homeWifiConnected()) ? "connected" : wifiResult;
+  doc["ssid"] = wifiDeadline ? pendingNetwork.ssid : savedNetwork.ssid;
+  apiSend(200, doc);
+}
+
+static void apiFinish() {
+  if (!apiAllowed()) return;
+  if (wifiDeadline || (!cfg.commissioned && !homeWifiConnected())) { apiError(409, "wifi_not_connected"); return; }
+  JsonDocument doc;
+  doc["closing"] = true;
+  apiSend(200, doc);
+  setupDeadline = millis() + 2000;                // let the answer go out first
 }
 
 static float setupNumber(const char* field) {
@@ -143,37 +269,59 @@ static float setupNumber(const char* field) {
   return text.length() && end == text.c_str() + text.length() && isfinite(value) ? value : NAN;
 }
 
-static void activateFromPhone() {
-  if (!setupRequestAllowed()) return;
-  if (cfg.commissioned || state != State::SETUP || wiz != WZ_OFF || !validSetupReading()) {
-    setupPage("Setup cannot be saved now. Check for a fresh sensor reading."); return;
-  }
-  float minutes = setupNumber("minutes");
+// First-time tank setup, from the app (`activate` command) or from this page. Same checks for both;
+// the pump can run only after this succeeds. Returns nullptr when saved, else the app RejectReason.
+static const char* commissionTank(float emptyCm, float fullCm, float minutes, int startPct,
+                                  int stopPct, bool autoRefill, const char* from) {
+  if (cfg.commissioned || state != State::SETUP) return "already_set_up";
+  if (wiz != WZ_OFF)                              return "startup_delay";   // Serial setup running
+  if (!cfg.nodeId)                                return "not_paired";
+  if (!validSetupReading())                       return "no_reading";
+  if (!isfinite(emptyCm) || !isfinite(fullCm) ||
+      !(minutes >= 4 && minutes <= 160 && floorf(minutes) == minutes) ||
+      startPct < 0 || startPct > 100 || stopPct < 0 || stopPct > 100)
+    return "invalid_settings";
   Config next = cfg;
-  next.emptyCm = setupNumber("empty");
-  next.fullCm = setupNumber("full");
-  if (!isfinite(next.emptyCm) || !isfinite(next.fullCm) ||
-      !(minutes >= 4 && minutes <= 160 && floorf(minutes) == minutes)) {
-    setupPage("Enter two valid distances and a fill time from 4 to 160 minutes."); return;
-  }
+  next.emptyCm = emptyCm;
+  next.fullCm = fullCm;
+  next.startPct = (uint8_t)startPct;
+  next.stopPct = (uint8_t)stopPct;
   next.maxRunMin = (uint16_t)ceilf(minutes * 1.5f);
-  next.autoRefill = setupServer.hasArg("auto");
+  if (next.noRiseMin >= next.maxRunMin) next.noRiseMin = next.maxRunMin - 1;   // NO_FLOW fits inside
+  next.autoRefill = autoRefill ? 1 : 0;
   next.commissioned = 1;
   String error;
   if (!validateConfig(next, error) || setupDistanceCm > next.emptyCm + 30) {
-    setupPage("Check the measurements and fill time. The live distance must be within the tank range."); return;
+    LOG("[SETUP] Tank setup from %s refused: %s", from, error.length() ? error.c_str() : "reading beyond empty");
+    return "invalid_settings";
   }
-  if (prefs.putBytes("cfg", &next, sizeof(next)) != sizeof(next)) {
-    setupPage("Could not save settings. Please try again."); return;
-  }
+  if (prefs.putBytes("cfg", &next, sizeof(next)) != sizeof(next)) return "fault";
   cfg = next;
+  cloudSettingsChanged();                       // the app shows the saved settings
   lastDistanceCm = setupDistanceCm;
   lastLevelPct = distanceToLevel(lastDistanceCm);
-  lastReadingValid = true;
+  lastReadingValid = !isnan(lastLevelPct);
   lowCount = fullCount = 0;
   enterState(State::RESTING);
-  addEvent("Phone setup completed");
-  setupPage("Tank setup saved.");
+  LOG("[SETUP] Tank setup saved from %s: empty %.0f cm, full %.0f cm, start %u%% stop %u%%, auto refill %s",
+      from, cfg.emptyCm, cfg.fullCm, cfg.startPct, cfg.stopPct, cfg.autoRefill ? "on" : "off");
+  addEvent("Tank setup completed (%s)", from);
+  return nullptr;
+}
+
+static void activateFromPhone() {
+  if (!setupRequestAllowed()) return;
+  const char* why = commissionTank(setupNumber("empty"), setupNumber("full"), setupNumber("minutes"),
+                                   cfg.startPct, cfg.stopPct, setupServer.hasArg("auto"), "setup page");
+  if (!why) { setupPage("Tank setup saved."); return; }
+  if (!strcmp(why, "no_reading") || !strcmp(why, "not_paired"))
+    setupPage("Setup cannot be saved now. Check for a fresh sensor reading.");
+  else if (!strcmp(why, "invalid_settings"))
+    setupPage("Check the measurements and fill time (4 to 160 minutes). The live distance must be within the tank range.");
+  else if (!strcmp(why, "fault"))
+    setupPage("Could not save settings. Please try again.");
+  else
+    setupPage("Setup cannot be saved now.");
 }
 
 static void startPhoneSetup() {
@@ -182,6 +330,8 @@ static void startPhoneSetup() {
   prefs.getBytes("homeWifi", &savedNetwork, sizeof(savedNetwork));
   WiFi.persistent(false);
   if (label.id[0] && label.key[0]) {
+    setupKey = label.key;
+    setupId = label.id;
     WiFi.mode(WIFI_AP_STA);
     setupAp = WiFi.softAP(String("AquaSense-") + (label.id + 4), label.key, 1, false, 1);
   }
@@ -198,9 +348,19 @@ static void startPhoneSetup() {
   setupServer.on("/", HTTP_GET, [] { if (setupRequestAllowed()) setupPage(); });
   setupServer.on("/wifi", HTTP_POST, setupWifi);
   setupServer.on("/activate", HTTP_POST, activateFromPhone);
+  setupServer.on("/api/info", HTTP_GET, apiInfo);
+  setupServer.on("/api/scan", HTTP_GET, apiScan);
+  setupServer.on("/api/wifi", HTTP_GET, apiWifiGet);
+  setupServer.on("/api/wifi", HTTP_POST, apiWifiPost);
+  setupServer.on("/api/finish", HTTP_POST, apiFinish);
+  static const char* headerKeys[] = { "X-AquaSense-Key" };
+  setupServer.collectHeaders(headerKeys, 1);
   setupServer.on("/finish", HTTP_POST, [] {
     if (!setupRequestAllowed()) return;
-    if (!cfg.commissioned || wifiDeadline) { setupPage("Finish setup before closing the hotspot."); return; }
+    bool homeWifi = savedNetwork.ssid[0] && WiFi.status() == WL_CONNECTED;
+    if ((!cfg.commissioned && !homeWifi) || wifiDeadline) {
+      setupPage("Connect home Wi-Fi before closing the hotspot."); return;
+    }
     setupServer.send(200, "text/plain", "Setup hotspot is closing. Reconnect to home Wi-Fi and return to AquaSense.");
     setupDeadline = millis() + 2000;
   });
@@ -215,10 +375,12 @@ static void servicePhoneSetup() {
       if (prefs.putBytes("homeWifi", &pendingNetwork, sizeof(pendingNetwork)) == sizeof(pendingNetwork)) {
         savedNetwork = pendingNetwork;
         wifiMessage = "Connected to home Wi-Fi.";
+        wifiResult = "connected";
       } else {
         WiFi.disconnect();
         if (savedNetwork.ssid[0]) WiFi.begin(savedNetwork.ssid, savedNetwork.password);
         wifiMessage = "Connected, but could not save Wi-Fi. Please try again.";
+        wifiResult = "failed";
       }
       wifiDeadline = 0;
       pendingNetwork = {};
@@ -228,6 +390,7 @@ static void servicePhoneSetup() {
       wifiDeadline = 0;
       pendingNetwork = {};
       wifiMessage = "Could not connect. Check the Wi-Fi name and password and try again.";
+      wifiResult = "failed";
     }
   }
   if (!setupAp) return;

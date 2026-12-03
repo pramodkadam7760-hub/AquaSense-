@@ -57,3 +57,6 @@ service-account*.json
 /docs/INVESTOR_PITCH_AQUASENSE.md
 /reports/
 /research_notes/
+
+# Controller Firebase settings (from firebase/*/google-services.json)
+firmware/controller/cloud_config.h

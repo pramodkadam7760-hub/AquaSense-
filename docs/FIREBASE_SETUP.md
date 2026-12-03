@@ -149,6 +149,8 @@ tank shows "Device offline" after a few minutes, and pump commands time out.
 - Put the reviewer email account from step 3 in the store submission notes.
 - **Delete account** is in More (Apple guideline 5.1.1(v)). It frees the user's tanks so they can be claimed again.
 - Register every production controller with `node tools/register-device.mjs <ID> --project <prod project>`.
+  It also creates the controller's Firebase login (`device_<ID>`) and prints the `provision` line for its Serial
+  console (firmware/README.md, "Phone setup").
 
 ## 10. App updates after installing the update-enabled APK
 
@@ -171,3 +173,15 @@ uses `APP_ENV=production` and `EXPO_PUBLIC_USE_MOCK=false`. Keep the Firebase co
 the target build. For compatible Play Store builds, use `--channel production --environment production`.
 The fingerprint policy prevents updates from loading on a different native runtime. Native changes
 require a new APK or Play Store build. Controller firmware is updated separately.
+
+## 11. Controller logins (firmware 1.3.0)
+
+Each controller signs in to Firebase Auth as its own account, uid `device_<ID>`, and the database rules let
+that account write only its own tank's `state`, `events`, `config`, command answers and `info/fw`. The
+account is created by `tools/register-device.mjs` (with `--login-only` for a tank that is already
+registered or claimed), using your Firebase CLI login: no service-account key, works on Spark.
+
+The firmware has the Dev and Production database addresses built in (`firmware/controller/cloud_config.h`,
+not in git) and the `provision ... dev|prod ...` line picks one. A controller provisioned for Dev only
+appears in **AquaSense Dev**; one for Production only in the store app. Deploy `database.rules.json` to
+Production before its first controller goes live.

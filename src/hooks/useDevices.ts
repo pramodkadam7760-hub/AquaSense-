@@ -44,5 +44,6 @@ export function useDeviceActions() {
     claimDevice: deviceService.claimDevice.bind(deviceService),
     updateDeviceInfo: deviceService.updateDeviceInfo.bind(deviceService),
     removeDevice: deviceService.removeDevice.bind(deviceService),
+    activateSetup: deviceService.activateSetup.bind(deviceService),
   };
 }

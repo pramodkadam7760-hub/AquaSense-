@@ -10,6 +10,7 @@ import type {
   DeviceSummary,
   Schedule,
   ScheduleInput,
+  TankSetup,
 } from '@/types/aquasense';
 
 export type Unsubscribe = () => void;
@@ -39,6 +40,8 @@ export interface DeviceService {
   saveSchedule(deviceId: string, schedule: ScheduleInput, id?: string): Promise<string>;
   deleteSchedule(deviceId: string, id: string): Promise<void>;
   sendCommand(deviceId: string, cmd: CommandName): Promise<CommandResult>; // waits for controller
+  /** First-time tank setup: the controller checks it, saves it and only then allows the pump. */
+  activateSetup(deviceId: string, setup: TankSetup): Promise<CommandResult>;
 
   /** Whether this phone is connected to the backend (false = showing cached data). */
   subscribeConnection(cb: (online: boolean) => void): Unsubscribe;
@@ -54,6 +57,8 @@ export type ServiceErrorCode =
   | 'invalid_device_id'
   | 'not_found'
   | 'validation'
+  /** The controller has not shared its settings yet (it is not set up or has never connected). */
+  | 'not_ready'
   | 'network'
   | 'unknown';
 

@@ -16,15 +16,16 @@ import {
   update,
 } from '@react-native-firebase/database';
 
-import { DEFAULT_CONFIG } from '@/lib/defaults';
 import {
   CLAIM_CODE_RE,
   DEVICE_ID_RE,
   validateConfigPatch,
   validateScheduleSet,
   validateTankLitres,
+  validateTankSetup,
 } from '@/lib/validation';
 import type {
+  Command,
   CommandName,
   CommandResult,
   DeviceConfig,
@@ -34,6 +35,7 @@ import type {
   DeviceSummary,
   Schedule,
   ScheduleInput,
+  TankSetup,
 } from '@/types/aquasense';
 import { ServiceError, type DeviceService, type Unsubscribe } from './DeviceService';
 import { firebase } from './firebase';
@@ -41,6 +43,7 @@ import {
   claimUpdates,
   commandOutcome,
   parseConfig,
+  parseConfigForEdit,
   parseDeviceIds,
   parseEvents,
   parseInfo,
@@ -264,7 +267,11 @@ export class FirebaseDeviceService implements DeviceService {
     limit: number,
     cb: (events: DeviceEvent[]) => void,
   ): Unsubscribe {
-    const q = query(ref(firebase.db, dev(deviceId, 'events')), orderByChild('at'), limitToLast(limit));
+    const q = query(
+      ref(firebase.db, dev(deviceId, 'events')),
+      orderByChild('at'),
+      limitToLast(limit),
+    );
     return onValue(
       q,
       (s) => cb(parseEvents(s.val())),
@@ -282,12 +289,11 @@ export class FirebaseDeviceService implements DeviceService {
     const uid = this.uid();
     let current: DeviceConfig;
     try {
-      current =
-        parseConfig((await get(ref(firebase.db, dev(deviceId, 'config')))).val()) ?? {
-          ...DEFAULT_CONFIG,
-          updatedAt: 0,
-          updatedBy: uid,
-        };
+      const found = parseConfigForEdit(
+        (await get(ref(firebase.db, dev(deviceId, 'config')))).val(),
+      );
+      if (!found) throw new ServiceError('not_ready');
+      current = found;
     } catch (e) {
       throw dbError(e);
     }
@@ -341,6 +347,20 @@ export class FirebaseDeviceService implements DeviceService {
    * minutes later with a fresh server timestamp and start the pump unexpectedly.
    */
   async sendCommand(deviceId: string, cmd: CommandName): Promise<CommandResult> {
+    return this.runCommand(deviceId, cmd);
+  }
+
+  async activateSetup(deviceId: string, setup: TankSetup): Promise<CommandResult> {
+    const r = validateTankSetup(setup);
+    if (!r.ok) throw new ServiceError('validation', r.errors);
+    return this.runCommand(deviceId, 'activate', { settings: r.value });
+  }
+
+  private async runCommand(
+    deviceId: string,
+    cmd: CommandName,
+    extra: Partial<Command> = {},
+  ): Promise<CommandResult> {
     if (!this.online) return { status: 'timeout' };
     const uid = this.uid();
     const cmdRef = push(ref(firebase.db, dev(deviceId, 'commands')));
@@ -358,7 +378,7 @@ export class FirebaseDeviceService implements DeviceService {
     });
 
     try {
-      void set(cmdRef, { cmd, by: uid, at: serverTimestamp(), status: 'pending' }).catch(
+      void set(cmdRef, { ...extra, cmd, by: uid, at: serverTimestamp(), status: 'pending' }).catch(
         () => undefined,
       );
       const result = await Promise.race([answer, timeout]);

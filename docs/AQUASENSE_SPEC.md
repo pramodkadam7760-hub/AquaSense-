@@ -177,8 +177,8 @@ export type Unsubscribe = () => void;
 
 ```ts
 export type Mode = 'STARTUP_DELAY' | 'IDLE' | 'RUNNING' | 'RESTING' | 'FAULT';
-export type Fault = 'none' | 'LINK_LOST' | 'SENSOR' | 'MAX_RUN';
-export type StopReason = 'none' | 'tank_full' | 'manual' | 'link_lost' | 'sensor' | 'max_run' | 'schedule_pause';
+export type Fault = 'none' | 'LINK_LOST' | 'SENSOR' | 'MAX_RUN' | 'NO_FLOW' | 'POWER';   // NO_FLOW, POWER added 2026-12-03 (firmware faults)
+export type StopReason = 'none' | 'tank_full' | 'manual' | 'link_lost' | 'sensor' | 'max_run' | 'no_flow' | 'schedule_pause';
 export type StartReason = 'level_low' | 'schedule' | 'manual_app' | 'manual_local';
 
 export interface DeviceInfo {
@@ -206,6 +206,7 @@ export interface DeviceState {
   nodeSnr: number | null;          // dB
   wifiRssi: number | null;         // controller Wi-Fi dBm
   fw: string;
+  setupDone: boolean;              // false until the tank setup is saved (A5); older firmware: absent = true
   updatedAt: number;               // controller writes on every change and every 60 s
 }
 
@@ -235,7 +236,7 @@ export interface Schedule {
 }
 export type ScheduleInput = Omit<Schedule, 'id' | 'updatedAt'>;
 
-export type CommandName = 'motor_on' | 'motor_off' | 'reset_fault';
+export type CommandName = 'motor_on' | 'motor_off' | 'reset_fault' | 'activate';   // activate: tank setup (A5)
 export type CommandStatus = 'pending' | 'done' | 'rejected' | 'expired';
 export type RejectReason =
   | 'tank_full' | 'resting' | 'fault' | 'node_offline' | 'level_unknown'
@@ -286,7 +287,7 @@ export interface NotificationPrefs {
 | `claim/{uid}` | the typed code, only inside the claim update | — | never readable |
 | `/claimCodes` | — | — | admin / CLI only |
 | `state` | read only | write | Offline if `updatedAt` older than **180 s** |
-| `config` | write (validated) | read; controller re-validates and may clamp | |
+| `config` | write (validated) | read; controller re-validates and may clamp; writes its own settings after a local change (setup page / Serial), `updatedBy = device_<ID>` | App changes apply within 30 s |
 | `schedules` | write; whole node removed on release | read, store in flash, execute | |
 | `commands/{id}` | create with `status:'pending'` | set `status`, `reason`, `doneAt` | Controller ignores commands older than 30 s → may set `expired` |
 | `events` | read only; whole node removed on release | append | App reads latest 200 |
@@ -305,7 +306,8 @@ Each requirement has an ID for test tracking.
 - **A1** Scan QR from the controller label. QR content is JSON: `{"deviceId":"AQS-XXXXXX","claim":"<8-char code>"}`. Also allow manual entry of both values.
 - **A2** Ask for tank name (default "Home tank") and capacity in litres (presets 500 / 1000 / 1500 / 2000 + custom).
 - **A3** Claim: succeed only if the device has no owner and the claim code is valid (enforced by the database rules, section 12). Show clear errors: "Already registered to another account", "Invalid code".
-- **A4** After claiming, show a short "Connect your controller to Wi-Fi" guide: hold the controller button 5 s → join `AquaSense-XXXX` Wi-Fi on the phone → enter home Wi-Fi password on the page that opens → return to the app. Show "Waiting for device…" until `state.updatedAt` arrives (timeout 5 min with retry tips).
+- **A4 Wi-Fi in the app (`controller-wifi`, 2026-12-03)** — QR JSON may carry `"hotspot"` (setup password, 16 hex), remembered per tank on the phone. Android 10+: the app joins `AquaSense-XXXXXX` itself (local native module `modules/aquasense-wifi`, WifiNetworkSpecifier, no location permission), lists the networks the controller scans, sends the chosen Wi-Fi, waits for the controller's test, closes the hotspot and returns the phone to its normal internet, then waits for a fresh `state.updatedAt`. Plain HTTP is allowed only to `192.168.4.1` (config plugin `plugins/withControllerSetupNetwork.js`). Other phones: manual steps with the setup page. More → Connect to Wi-Fi opens the same screen.
+- **A5 Tank setup (`tank-setup`, added 2026-12-03)** — when `state.setupDone` is false: sensor check (live `distanceCm`) → empty cm → full cm → fill time (4–160 min; max run = ceil 1.5 ×) → start/stop + auto refill (opt-in) → review → **Activate** = command `activate` with `settings: TankSetup`. The controller checks it (paired sensor, reading < 60 s old, section 11 limits, reading ≤ empty + 30 cm), saves, shares its config and only then allows the pump. Rejects: `already_set_up`, `not_paired`, `no_reading`, `invalid_settings`. Home and More show "Finish tank setup" until done. The controller's setup page keeps the same setup as a backup without internet.
 
 ### 7.3 Home (`(tabs)/index`) — the main screen
 - **H1** Device switcher at top if the user has more than one device.
@@ -441,7 +443,7 @@ Notifications are localised to the user's chosen language. Tapping opens Home fo
 | `startPct` | 5–80 | |
 | `stopPct` | 50–100 and ≥ startPct + 15 | "Stop level must be at least 15 % above start level" |
 | `minOffSec` | ≥ 30 (UI in minutes, 1–30) | |
-| `maxRunMin` | 1–240 | |
+| `maxRunMin` | 3–240 (controller no-flow check needs ≥ 2 min inside it; was 1–240 until 2026-12-03) | |
 | `tankLitres` | 100–100000 | |
 | schedules | ≤ 8 per device; `days` non-empty; `HH:mm` valid; pause windows on the same day must not overlap | |
 
@@ -462,7 +464,10 @@ Derived values (`src/lib/level.ts`):
 - `/claimCodes/**`: no client access at all.
 - `/users/{uid}`: readable by that uid; writable only to delete the whole node (account deletion) or to
   set/remove `devices/{deviceId}` links — a link `true` is allowed only if that user owns the device after the write.
-- **Device accounts:** each controller signs in with a Firebase custom-token/email account whose uid is `device_{deviceId}`; rules allow that uid to write its own `state`, `events`, command status fields and `info/fw`.
+- **Device accounts:** each controller signs in with a Firebase email/password account whose uid is `device_{deviceId}`
+  (email `aqs-xxxxxx@devices.aquasense.invalid`). `tools/register-device.mjs` creates it with `firebase auth:import`
+  (normal sign-up cannot choose the uid) and prints the `provision` line that stores the password on the controller.
+  Rules allow that uid to write its own `state`, `events`, `config`, command status fields and `info/fw`/`info/model`.
 - **Claiming (changed 2026-12-01: no server, works on the free Spark plan).** Each controller is registered with
   `node tools/register-device.mjs AQS-XXXXXX` → secret `/claimCodes/{id}` + `public {exists:true, claimed:false}`.
   The app first reads `public` (→ "not found" / "already registered"), then sends ONE multi-location update:

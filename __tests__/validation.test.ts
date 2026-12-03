@@ -1,11 +1,14 @@
 import {
   fillInsidePause,
   isInPauseWindow,
+  claimQrSchema,
+  maxRunForFill,
   pausesOverlap,
   validateConfig,
   validateScheduleInput,
   validateScheduleSet,
   validateTankLitres,
+  validateTankSetup,
 } from '@/lib/validation';
 import type { DeviceConfig, Schedule, ScheduleInput } from '@/types/aquasense';
 
@@ -130,5 +133,46 @@ describe('schedule rules', () => {
     expect(isInPauseWindow(p, 2, 5 * 60)).toBe(true);
     expect(isInPauseWindow(p, 2, 6 * 60)).toBe(false);
     expect(isInPauseWindow(p, 1, 5 * 60)).toBe(false);
+  });
+});
+
+describe('tank setup (app wizard)', () => {
+  const ok = {
+    emptyCm: 160,
+    fullCm: 30,
+    fillMin: 20,
+    startPct: 30,
+    stopPct: 95,
+    autoRefill: false,
+  };
+  it('accepts a normal setup', () => {
+    expect(validateTankSetup(ok).ok).toBe(true);
+  });
+  it('uses the same limits as the controller', () => {
+    const err = (p: Partial<typeof ok>) => {
+      const r = validateTankSetup({ ...ok, ...p });
+      return r.ok ? null : r.errors;
+    };
+    expect(err({ fullCm: 20 })?.fullCm).toBe('validation.fullCmMin');
+    expect(err({ emptyCm: 40 })?.emptyCm).toBe('validation.emptyCmGap');
+    expect(err({ emptyCm: 900 })?.emptyCm).toBe('validation.emptyCmMax');
+    expect(err({ fillMin: 3 })?.fillMin).toBe('validation.fillMinRange');
+    expect(err({ fillMin: 161 })?.fillMin).toBe('validation.fillMinRange');
+    expect(err({ startPct: 85, stopPct: 95 })?.startPct).toBe('validation.startPctRange');
+    expect(err({ startPct: 50, stopPct: 60 })?.stopPct).toBe('validation.stopStartGap');
+  });
+  it('derives the safety cut-off like the firmware (ceil 1.5 x, max 240)', () => {
+    expect(maxRunForFill(4)).toBe(6);
+    expect(maxRunForFill(15)).toBe(23);
+    expect(maxRunForFill(160)).toBe(240);
+  });
+});
+
+describe('controller QR code', () => {
+  it('reads the setup hotspot password when present, and works without it', () => {
+    const qr = { deviceId: 'AQS-0A1B2C', claim: 'ABC12345', hotspot: '0123456789abcdef' };
+    expect(claimQrSchema.parse(qr).hotspot).toBe('0123456789abcdef');
+    expect(claimQrSchema.parse({ ...qr, hotspot: undefined }).hotspot).toBeUndefined();
+    expect(claimQrSchema.parse({ ...qr, hotspot: 'NOT-A-KEY' }).hotspot).toBeUndefined();
   });
 });

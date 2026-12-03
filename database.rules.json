@@ -86,7 +86,7 @@
         },
         "config": {
           ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && auth.uid === 'device_' + $deviceId)",
-          ".write": "auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid",
+          ".write": "auth != null && (root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid || auth.uid === 'device_' + $deviceId)",
           ".validate": "newData.hasChildren(['startPct', 'stopPct', 'autoRefill', 'fullCm', 'emptyCm', 'minOffSec', 'maxRunMin', 'updatedAt', 'updatedBy']) && newData.child('stopPct').val() >= newData.child('startPct').val() + 15 && newData.child('emptyCm').val() >= newData.child('fullCm').val() + 20",
           "startPct": {
             ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 5 && newData.val() <= 80"
@@ -107,7 +107,7 @@
             ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 30 && newData.val() <= 1800"
           },
           "maxRunMin": {
-            ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 240"
+            ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 3 && newData.val() <= 240"
           },
           "updatedAt": {
             ".validate": "newData.isNumber()"
@@ -161,7 +161,7 @@
           "$commandId": {
             ".write": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid && !data.exists() && newData.child('status').val() === 'pending' && newData.child('by').val() === auth.uid && newData.child('at').val() === now) || (auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid && data.exists() && !newData.exists() && data.child('status').val() === 'pending' && data.child('by').val() === auth.uid) || (auth != null && auth.uid === 'device_' + $deviceId)",
             "cmd": {
-              ".validate": "newData.val() === 'motor_on' || newData.val() === 'motor_off' || newData.val() === 'reset_fault'"
+              ".validate": "newData.val() === 'motor_on' || newData.val() === 'motor_off' || newData.val() === 'reset_fault' || newData.val() === 'activate' || newData.val() === 'factory_reset'"
             }
           }
         },

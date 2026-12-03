@@ -100,7 +100,7 @@
 // ============================================================================
 //  FIXED PRODUCT CONSTANTS
 // ============================================================================
-#define FW_VERSION              "1.2.0"
+#define FW_VERSION              "1.4.1"
 #define SENSOR_BLIND_ZONE_CM    20.0f     // AJ-SR04M cannot see closer than this
 #define START_CONFIRM_COUNT     2         // consecutive low readings before start
 #define STOP_CONFIRM_COUNT      2         // consecutive full readings before stop
@@ -213,6 +213,9 @@ unsigned long motorStartMs     = 0;
 unsigned long motorStopMs      = 0;
 unsigned long lastPacketMs     = 0;
 bool          everHeardNode    = false;
+bool          nodeOfflineSent  = false;    // "Tank Node offline" sent to the app (once per outage)
+float         setupDistanceCm  = NAN;      // newest raw distance from the paired node (also invalid ones)
+unsigned long setupReadingMs   = 0;        // when it arrived
 
 float   lastDistanceCm  = -1;
 float   lastLevelPct    = NAN;
@@ -287,6 +290,8 @@ void printEventLog() {
   }
   Serial.println(F("----------------------------------------------------"));
 }
+
+#include "cloud_sync.h"     // Firebase sync for the app (network work runs on core 0)
 
 const char* stateName(State s) {
   switch (s) {
@@ -479,6 +484,8 @@ void startMotor(const char* why) {
   riseRefMs = motorStartMs;
   LOG(">>> MOTOR ON  (%s) level %.0f%%", why, lastLevelPct);
   addEvent("Motor ON (%s) at %.0f%%", why, lastLevelPct);
+  lastStartReason = appStartReason(why);
+  cloudEventMotorOn(lastLevelPct, lastStartReason);
   enterState(State::RUNNING);
 }
 
@@ -493,6 +500,7 @@ void stopMotor(StopReason reason) {
     unsigned long ran = (motorStopMs - motorStartMs) / 1000UL;
     LOG(">>> MOTOR OFF (%s) ran %lu s, level %.0f%%", stopName(reason), ran, lastLevelPct);
     addEvent("Motor OFF (%s) ran %lum%lus at %.0f%%", stopName(reason), ran / 60, ran % 60, lastLevelPct);
+    cloudEventMotorOff(lastLevelPct, reason, ran);
   }
   lastStopReason = reason;
 }
@@ -503,6 +511,7 @@ void raiseFault(Fault f) {
                  (f == Fault::MAX_RUN)   ? StopReason::MAX_RUN   : StopReason::NO_FLOW;
   stopMotor(r);
   fault = f;
+  cloudEventFault(true, f);
 
   if (f == Fault::NO_FLOW) {
     noFlowRetries++;
@@ -523,6 +532,7 @@ void raiseFault(Fault f) {
 void clearFault(const char* why) {
   LOG("[FAULT] Cleared (%s)", why);
   addEvent("Fault cleared (%s)", why);
+  cloudEventFault(false, fault);
   fault = Fault::NONE;
   goodCount = badCount = lowCount = fullCount = 0;
   clearLatchedFault();
@@ -559,8 +569,6 @@ StartResult requestStart(const char* why) {
 }
 
 // Called for every accepted packet from the paired Tank Node
-float setupDistanceCm = NAN;
-unsigned long setupReadingMs = 0;
 
 void onReading(float distanceCm) {
   setupDistanceCm = distanceCm;
@@ -708,6 +716,7 @@ void tickStateMachine() {
       if (fault == Fault::NO_FLOW && noFlowRetries <= NOFLOW_MAX_RETRIES &&
           (long)(now - noFlowRetryAt) >= 0) {
         clearLatchedFault();
+        cloudEventFault(false, Fault::NO_FLOW);
         fault = Fault::NONE;
         LOG("[FAULT] NO_FLOW auto-retry %d/%d", noFlowRetries, NOFLOW_MAX_RETRIES);
         addEvent("NO_FLOW auto-retry %d/%d", noFlowRetries, NOFLOW_MAX_RETRIES);
@@ -832,11 +841,13 @@ void handlePacket(int size) {
   lastSnr = snr;
   lastBattMv = battMv > 0 ? (uint16_t)battMv : 0;     // 0 = no battery circuit fitted
   if (wasOffline) addEvent("Tank Node back online");
+  if (nodeOfflineSent) { nodeOfflineSent = false; cloudEventSimple("node_online"); }
 
   bool lowNow = (flags & FLAG_LOW_BATT) != 0;
   if (lowNow && !nodeBattLow) {
     LOG("[BATT] Tank Node battery low (%d mV)", battMv);
     addEvent("Tank Node battery low (%d mV)", battMv);
+    cloudEventSimple("node_battery_low", battMv > 0 ? (uint16_t)battMv : 0);
   } else if (!lowNow && nodeBattLow) {
     addEvent("Tank Node battery OK again");
   }
@@ -875,6 +886,7 @@ void radioService() {
   if (now - lastPacketMs >= (unsigned long)cfg.nodeOfflineSec * 1000UL &&
       now - lastRadioInitMs >= (unsigned long)cfg.nodeOfflineSec * 1000UL) {
     if (everHeardNode) addEvent("Tank Node offline");
+    if (everHeardNode && !nodeOfflineSent) { nodeOfflineSent = true; cloudEventSimple("node_offline"); }
     radioRestart("Tank Node silent");
   }
 }
@@ -913,6 +925,7 @@ void printStatus() {
     else Serial.printf("batt %u mV%s\n", lastBattMv, nodeBattLow ? " LOW" : "");
   }
   if (pairingOpen()) Serial.printf(" Pairing    : listening, %ld s left\n", (long)(pairUntil - now) / 1000L);
+  printCloudStatus();
   Serial.printf(" Packets    : rx %lu  lost %lu  dup %lu  radio restarts %lu\n",
                 (unsigned long)rxCount, (unsigned long)lostCount, (unsigned long)dupCount,
                 (unsigned long)radioRestarts);
@@ -941,7 +954,7 @@ void printHelp() {
     "\nAquaSense commands:\n"
     "  setup                  guided installation (required before first use)\n"
     "  install                installation checklist + live reading\n"
-    "  provision <id> <key>   factory: label ID and 16 lowercase hex hotspot characters\n"
+    "  provision <id> <key> [dev|prod <login>]  factory: line printed by tools/register-device.mjs\n"
     "  pair                   listen 3 min, then switch the Tank Node OFF and ON\n"
     "  pair <id> | unpair     pair by the ID on the node label / forget the node\n"
     "  watch [min] | watch off  fast readings every 3 s for testing (default 10 min)\n"
@@ -1098,6 +1111,7 @@ void wizFinish(bool saved) {
     cfg.nodeId = node;
     cfg.commissioned = 1;
     saveConfig();
+    cloudSettingsChanged();
     lastLevelPct = distanceToLevel(lastDistanceCm);
     lastReadingValid = !isnan(lastLevelPct);
     addEvent("Setup completed");
@@ -1262,6 +1276,7 @@ bool applySetting(const String& key, float val) {
   if (!validateConfig(c, err)) { LOG("[CLI] Rejected: %s", err.c_str()); return false; }
   cfg = c;
   saveConfig();
+  cloudSettingsChanged();
   LOG("[CLI] %s = %.1f", key.c_str(), val);
   addEvent("Setting %s = %.1f", key.c_str(), val);
   if (key == "full" || key == "empty") {
@@ -1273,6 +1288,24 @@ bool applySetting(const String& key, float val) {
 }
 
 #include "phone_setup.h"
+
+// Tank setup back to defaults (Serial `factory` or the app's "Reset tank setup"). Keeps the sensor
+// pairing, home Wi-Fi and the Firebase login; the pump stays off until the tank is set up again.
+void factoryReset(const char* from) {
+  if (relayOn) stopMotor(StopReason::MANUAL);
+  uint32_t keepNode = cfg.nodeId;
+  cfg = DEFAULT_CONFIG;
+  cfg.nodeId = keepNode;
+  cfg.commissioned = 0;
+  saveConfig();
+  cloudSettingsChanged();
+  fault = Fault::NONE;
+  noFlowRetries = 0;
+  clearLatchedFault();
+  enterState(State::SETUP);
+  LOG("[CLI] Defaults restored from %s (pairing, Wi-Fi and cloud login kept). Device NOT configured", from);
+  addEvent("Factory reset (%s)", from);
+}
 
 void handleCommand(String line) {
   line.trim();
@@ -1348,18 +1381,7 @@ void handleCommand(String line) {
     if (state == State::FAULT) { noFlowRetries = 0; clearFault("user reset"); }
     else LOG("[CLI] No active fault");
   }
-  else if (cmd == "factory") {
-    if (relayOn) stopMotor(StopReason::MANUAL);
-    uint32_t keepNode = cfg.nodeId;
-    cfg = DEFAULT_CONFIG;
-    cfg.nodeId = keepNode;
-    cfg.commissioned = 0;
-    saveConfig();
-    fault = Fault::NONE;
-    clearLatchedFault();
-    enterState(State::SETUP);
-    LOG("[CLI] Defaults restored (pairing kept). Device NOT configured - type 'setup'");
-  }
+  else if (cmd == "factory") factoryReset("serial");
   else if (cmd == "reboot") {
     relayWrite(false);
     LOG("[CLI] Rebooting...");
@@ -1382,7 +1404,7 @@ void cliService() {
     if (ch == '\r') { submitLine(); lastWasCR = true; continue; }
     if (ch == '\n') { if (!lastWasCR) submitLine(); lastWasCR = false; continue; }
     lastWasCR = false;
-    if (cliLine.length() < 64) cliLine += ch;
+    if (cliLine.length() < 128) cliLine += ch;
   }
 }
 
@@ -1424,6 +1446,8 @@ void setup() {
   prefs.begin("aquasense", false);
   loadConfig();
   printConfig();
+  cloudBegin();
+  cloudEventSimple("device_boot");
 
   // Not commissioned yet: stay in SETUP, motor never runs
   if (!cfg.commissioned) state = State::SETUP;
@@ -1442,6 +1466,7 @@ void setup() {
       prefs.remove("swreset");
       lf = (uint8_t)Fault::POWER;                   // latched below: never switch the motor in a loop
       prefs.putUChar("lfault", lf);
+      cloudEventFault(true, Fault::POWER);
       LOG("[BOOT] Controller restarted %d times right after the motor started - POWER fault", n);
     } else {
       prefs.putUChar("swreset", n);
@@ -1485,6 +1510,7 @@ void loop() {
   esp_task_wdt_reset();
   radioService();
   tickStateMachine();
+  cloudService();
   cliService();
   servicePhoneSetup();
 

@@ -241,6 +241,36 @@ export default function SettingsScreen() {
         </GlassCard>
       )}
 
+      {deviceId && state?.setupDone === false && (
+        <GlassCard enter={1} style={styles.gap}>
+          <Text style={[typography.bodyStrong, { color: colors.text }]}>
+            {t('setup.finishTitle')}
+          </Text>
+          <Text style={[typography.caption, { color: colors.textMuted }]}>
+            {t('setup.finishBody')}
+          </Text>
+          <AppButton
+            icon="tune-vertical"
+            label={t('setup.start')}
+            onPress={() => router.push({ pathname: '/tank-setup', params: { deviceId } })}
+          />
+        </GlassCard>
+      )}
+
+      {!config && deviceId && state?.setupDone !== false && (
+        <GlassCard enter={1} style={styles.waiting}>
+          <MaterialCommunityIcons name="timer-sand" size={24} color={colors.textMuted} />
+          <View style={styles.flex}>
+            <Text style={[typography.bodyStrong, { color: colors.text }]}>
+              {t('settings.waitingTitle')}
+            </Text>
+            <Text style={[typography.caption, { color: colors.textMuted }]}>
+              {t('settings.waitingBody')}
+            </Text>
+          </View>
+        </GlassCard>
+      )}
+
       {config && (
         <GlassCard enter={1} style={styles.gap}>
           <View style={[styles.levels, compact && styles.levelsCompact]}>
@@ -313,7 +343,7 @@ export default function SettingsScreen() {
             tint={tint}
             icon="wifi"
             label={t('addDevice.wifiTitle')}
-            onPress={() => router.push({ pathname: '/add-device', params: { setupDeviceId: deviceId } })}
+            onPress={() => router.push({ pathname: '/controller-wifi', params: { deviceId } })}
           />
         )}
         <Row
@@ -441,6 +471,7 @@ export default function SettingsScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   gap: { gap: 12 },
+  waiting: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   list: { paddingVertical: 0 },
   tankRow: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 48 },
   dot: { width: 10, height: 10, borderRadius: 5 },

@@ -4,6 +4,7 @@ import {
   commandOutcome,
   functionsErrorCode,
   parseConfig,
+  parseConfigForEdit,
   parseDeviceIds,
   parseEvents,
   parseInfo,
@@ -43,6 +44,12 @@ describe('parseState', () => {
     expect(parseState({ levelPct: null, updatedAt: 5 })?.levelPct).toBeNull();
     expect(parseState({ levelPct: 10 })).toBeNull();
     expect(parseState(null)).toBeNull();
+  });
+  it('keeps the controller faults NO_FLOW and POWER and the no_flow stop reason', () => {
+    const s = parseState({ mode: 'FAULT', fault: 'NO_FLOW', lastStop: 'no_flow', updatedAt: 1 });
+    expect(s?.fault).toBe('NO_FLOW');
+    expect(s?.lastStop).toBe('no_flow');
+    expect(parseState({ fault: 'POWER', updatedAt: 1 })?.fault).toBe('POWER');
   });
 });
 
@@ -85,10 +92,9 @@ describe('parseSchedules / parseEvents / parseDeviceIds', () => {
   });
 
   it('lists only devices set to true', () => {
-    expect(parseDeviceIds({ 'AQS-B00000': true, 'AQS-A00000': true, 'AQS-C00000': false })).toEqual([
-      'AQS-A00000',
-      'AQS-B00000',
-    ]);
+    expect(parseDeviceIds({ 'AQS-B00000': true, 'AQS-A00000': true, 'AQS-C00000': false })).toEqual(
+      ['AQS-A00000', 'AQS-B00000'],
+    );
   });
 });
 
@@ -154,5 +160,28 @@ describe('claim / release updates', () => {
     expect(r['users/u1/devices/AQS-0A1B2C']).toBeNull();
     expect(r['devices/AQS-0A1B2C/events']).toBeNull();
     expect(Object.keys(r)).not.toContain('devices/AQS-0A1B2C/config');
+  });
+});
+
+describe('parseConfigForEdit', () => {
+  const full = {
+    startPct: 25,
+    stopPct: 90,
+    autoRefill: false,
+    fullCm: 32.5,
+    emptyCm: 170,
+    minOffSec: 300,
+    maxRunMin: 40,
+    updatedAt: 9,
+    updatedBy: 'device_AQS-0A1B2C',
+  };
+  it("returns the controller's settings when all of them are there", () => {
+    expect(parseConfigForEdit(full)).toEqual(full);
+  });
+  it('refuses missing or incomplete settings instead of filling in defaults', () => {
+    expect(parseConfigForEdit(null)).toBeNull();
+    const { fullCm: _fullCm, ...noFull } = full;
+    expect(parseConfigForEdit(noFull)).toBeNull();
+    expect(parseConfigForEdit({ ...full, emptyCm: 'x' })).toBeNull();
   });
 });

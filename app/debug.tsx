@@ -86,6 +86,12 @@ export default function DebugScreen() {
         label={t('debug.reboot')}
         onPress={() => api.reboot(deviceId)}
       />
+      <AppButton
+        variant="ghost"
+        icon="restore"
+        label={t('debug.factoryReset')}
+        onPress={() => api.factoryReset(deviceId)}
+      />
       <Muted>{t('debug.claimHint')}</Muted>
     </Screen>
   );

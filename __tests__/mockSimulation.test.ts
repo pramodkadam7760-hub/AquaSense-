@@ -2,6 +2,7 @@ import { istParts } from '@/lib/time';
 import {
   applyCommand,
   createWorld,
+  factoryReset,
   forceFault,
   setDebugFlag,
   setLevel,
@@ -226,5 +227,78 @@ describe('mock controller state machine (section 13)', () => {
     tick(w, t + 1000);
     expect(w.appliedConfig.startPct).toBe(40);
     expect(w.published?.updatedAt).toBeGreaterThan(before);
+  });
+});
+
+describe('tank setup in the app (activate)', () => {
+  const setup = {
+    emptyCm: 160,
+    fullCm: 30,
+    fillMin: 20,
+    startPct: 25,
+    stopPct: 90,
+    autoRefill: true,
+  };
+
+  it('an unset tank never runs the pump, even when low', () => {
+    const w = world(10);
+    let t = run(w, T0, 30_000);
+    factoryReset(w, t);
+    t = run(w, t, 120_000);
+    expect(w.live.setupDone).toBe(false);
+    expect(w.live.motorOn).toBe(false);
+    expect(applyCommand(w, 'motor_on', t)).toEqual({ status: 'rejected', reason: 'startup_delay' });
+  });
+
+  it('activate saves the setup, shares it and allows the pump', () => {
+    const w = world(50);
+    let t = run(w, T0, 30_000);
+    factoryReset(w, t);
+    t = run(w, t, 5_000);
+    expect(applyCommand(w, 'activate', t, setup)).toEqual({ status: 'done' });
+    expect(w.live.setupDone).toBe(true);
+    expect(w.config).toMatchObject({
+      emptyCm: 160,
+      fullCm: 30,
+      startPct: 25,
+      stopPct: 90,
+      maxRunMin: 30,
+    });
+    expect(w.config.updatedBy).toBe('device_AQS-TEST01');
+    expect(applyCommand(w, 'activate', t, setup)).toEqual({
+      status: 'rejected',
+      reason: 'already_set_up',
+    });
+  });
+
+  it('refuses without a sensor reading or with bad values', () => {
+    const w = world(50);
+    let t = run(w, T0, 30_000);
+    factoryReset(w, t);
+    setDebugFlag(w, 'nodeOffline', true, t);
+    t = run(w, t, 2_000);
+    expect(applyCommand(w, 'activate', t, setup)).toEqual({
+      status: 'rejected',
+      reason: 'no_reading',
+    });
+    setDebugFlag(w, 'nodeOffline', false, t);
+    t = run(w, t, 2_000);
+    expect(applyCommand(w, 'activate', t, { ...setup, fullCm: 150 })).toEqual({
+      status: 'rejected',
+      reason: 'invalid_settings',
+    });
+    expect(w.live.setupDone).toBe(false);
+  });
+});
+
+describe('factory reset from the app', () => {
+  it('stops the pump and asks for the tank setup again', () => {
+    const w = world(10);
+    const t = run(w, T0, 60_000);
+    expect(w.live.motorOn).toBe(true); // auto refill at 10 %
+    expect(applyCommand(w, 'factory_reset', t)).toEqual({ status: 'done' });
+    expect(w.live.motorOn).toBe(false);
+    expect(w.live.setupDone).toBe(false);
+    expect(w.live.mode).toBe('STARTUP_DELAY');
   });
 });

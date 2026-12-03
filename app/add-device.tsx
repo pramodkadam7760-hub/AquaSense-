@@ -4,17 +4,19 @@ import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'ex
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ActivityIndicator, Linking, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
 import { Screen, SubHeader } from '@/components/Screen';
 import { GlassCard } from '@/components/liquid/GlassCard';
 import { useLoop } from '@/hooks/useLoop';
 import { AppButton, FieldMessage, IconTile, Muted, Segmented, TextField } from '@/components/ui';
+import { useDeviceConfig } from '@/hooks/useDeviceConfig';
 import { useDeviceActions } from '@/hooks/useDevices';
 import { useDeviceState } from '@/hooks/useDeviceState';
 import { CLAIM_CODE_RE, DEVICE_ID_RE, claimQrSchema, validateTankLitres } from '@/lib/validation';
 import { USE_MOCK, errorCode } from '@/services';
+import { rememberHotspotKey } from '@/services/controllerWifi';
 import { useAppStore } from '@/store/appStore';
 import { font, useTheme } from '@/theme';
 
@@ -75,9 +77,8 @@ export default function AddDeviceScreen() {
   const { t } = useTranslation();
   const { colors, typography, radius } = useTheme();
   const { setupDeviceId } = useLocalSearchParams<{ setupDeviceId?: string }>();
-  const existingId = typeof setupDeviceId === 'string' && DEVICE_ID_RE.test(setupDeviceId)
-    ? setupDeviceId
-    : '';
+  const existingId =
+    typeof setupDeviceId === 'string' && DEVICE_ID_RE.test(setupDeviceId) ? setupDeviceId : '';
   const { claimDevice } = useDeviceActions();
   const selectDevice = useAppStore((s) => s.setSelectedDevice);
   const [permission, requestPermission] = useCameraPermissions();
@@ -93,7 +94,6 @@ export default function AddDeviceScreen() {
   const [custom, setCustom] = useState('');
   const [claiming, setClaiming] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
-  const [portalError, setPortalError] = useState(false);
   const [waitStart, setWaitStart] = useState(() => Date.now());
   const [fieldErrors, setFieldErrors] = useState<{
     deviceId?: string;
@@ -110,6 +110,8 @@ export default function AddDeviceScreen() {
       if (!parsed.success) throw new Error('bad');
       setDeviceId(parsed.data.deviceId);
       setClaim(parsed.data.claim);
+      // The QR also carries the setup hotspot password: Wi-Fi setup needs no typing
+      if (parsed.data.hotspot) void rememberHotspotKey(parsed.data.deviceId, parsed.data.hotspot);
       setScanError(null);
       setStep('details');
     } catch {
@@ -159,6 +161,8 @@ export default function AddDeviceScreen() {
   // ---- A4 wait for the controller's first report
   const { state } = useDeviceState(step === 'wifi' ? deviceId : null);
   const online = state != null && (USE_MOCK || state.updatedAt >= waitStart);
+  // The settings saved on the controller (its setup page), shown as soon as it connects
+  const { config } = useDeviceConfig(step === 'wifi' ? deviceId : null);
   const [timedOut, setTimedOut] = useState(false);
   useEffect(() => {
     if (step !== 'wifi' || online || !USE_MOCK) return;
@@ -169,7 +173,6 @@ export default function AddDeviceScreen() {
     return () => clearTimeout(id);
   }, [step, online, waitStart]);
 
-  const ssid = `AquaSense-${deviceId.slice(4)}`;
   const stepIndex = step === 'wifi' ? 2 : step === 'details' ? 1 : 0;
   const title =
     step === 'wifi'
@@ -299,75 +302,119 @@ export default function AddDeviceScreen() {
 
       {step === 'wifi' && (
         <>
-          {!USE_MOCK && <GlassCard style={styles.gap}>
-            {[
-              { icon: 'gesture-tap-button' as const, text: t('addDevice.wifiStep1') },
-              { icon: 'wifi' as const, text: t('addDevice.wifiStep2', { ssid }) },
-              { icon: 'home-outline' as const, text: t('addDevice.wifiStep3') },
-              { icon: 'cellphone-arrow-down' as const, text: t('addDevice.wifiStep4') },
-            ].map((s) => (
-              <View key={s.icon} style={styles.wifiRow}>
-                <IconTile name={s.icon} />
-                <Text style={[typography.body, styles.flex, { color: colors.text }]}>{s.text}</Text>
+          {!USE_MOCK && (
+            <GlassCard style={styles.gap}>
+              <View style={styles.wifiRow}>
+                <IconTile name="wifi" />
+                <Text style={[typography.body, styles.flex, { color: colors.text }]}>
+                  {t('ctrlWifi.addIntro')}
+                </Text>
               </View>
-            ))}
-            <AppButton
-              label={t('addDevice.openSetup')}
-              icon="open-in-new"
-              onPress={() => {
-                setPortalError(false);
-                void Linking.openURL('http://192.168.4.1').catch(() => setPortalError(true));
-              }}
-            />
-            <FieldMessage text={portalError ? t('addDevice.setupAddress') : null} />
-            <AppButton
-              label={t('addDevice.goHome')}
-              variant="outline"
-              onPress={() => router.dismissTo('/')}
-            />
-          </GlassCard>}
+              <AppButton
+                label={t('ctrlWifi.connectController')}
+                icon="wifi"
+                onPress={() => router.push({ pathname: '/controller-wifi', params: { deviceId } })}
+              />
+              <AppButton
+                label={t('addDevice.goHome')}
+                variant="outline"
+                onPress={() => router.dismissTo('/')}
+              />
+            </GlassCard>
+          )}
 
-          {(USE_MOCK || online) && <GlassCard style={styles.center}>
-            {online ? (
-              <>
-                <MaterialCommunityIcons name="check-circle" size={48} color={colors.primary} />
-                <Text style={[typography.heading, { color: colors.text }]}>
-                  {t('addDevice.connected')}
-                </Text>
-                <AppButton
-                  label={t('addDevice.goHome')}
-                  onPress={() => router.dismissTo('/')}
-                  style={styles.stretch}
-                />
-              </>
-            ) : timedOut ? (
-              <>
-                <MaterialCommunityIcons name="wifi-alert" size={44} color={colors.warning} />
-                <Text style={[typography.heading, { color: colors.text }]}>
-                  {t('addDevice.timeoutTitle')}
-                </Text>
-                <Muted>{t('addDevice.timeoutTips')}</Muted>
-                <AppButton
-                  label={t('addDevice.waitAgain')}
-                  onPress={() => {
-                    setTimedOut(false);
-                    setWaitStart(Date.now());
-                  }}
-                  style={styles.stretch}
-                />
-              </>
-            ) : (
-              <>
-                <ActivityIndicator size="large" color={colors.primary} />
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={[typography.bodyStrong, { color: colors.text }]}
-                >
-                  {t('addDevice.waiting')}
-                </Text>
-              </>
-            )}
-          </GlassCard>}
+          {(USE_MOCK || online) && (
+            <GlassCard style={styles.center}>
+              {online ? (
+                <>
+                  <MaterialCommunityIcons name="check-circle" size={48} color={colors.primary} />
+                  <Text style={[typography.heading, { color: colors.text }]}>
+                    {t('addDevice.connected')}
+                  </Text>
+                  {state?.setupDone === false ? (
+                    <>
+                      <View style={[styles.summary, { borderColor: colors.border }]}>
+                        <Text style={[typography.bodyStrong, { color: colors.text }]}>
+                          {t('setup.nextTitle')}
+                        </Text>
+                        <Muted>{t('setup.nextBody')}</Muted>
+                      </View>
+                      <AppButton
+                        icon="tune-vertical"
+                        label={t('setup.start')}
+                        onPress={() =>
+                          router.replace({ pathname: '/tank-setup', params: { deviceId } })
+                        }
+                        style={styles.stretch}
+                      />
+                    </>
+                  ) : (
+                    <View style={[styles.summary, { borderColor: colors.border }]}>
+                      <Text style={[typography.bodyStrong, { color: colors.text }]}>
+                        {config ? t('addDevice.settingsTitle') : t('settings.waitingTitle')}
+                      </Text>
+                      {config ? (
+                        <>
+                          <Muted>
+                            {t('addDevice.settingsLevels', {
+                              start: config.startPct,
+                              stop: config.stopPct,
+                            })}
+                          </Muted>
+                          <Muted>
+                            {config.autoRefill
+                              ? t('addDevice.settingsAutoOn')
+                              : t('addDevice.settingsAutoOff')}
+                          </Muted>
+                          <Muted>
+                            {t('addDevice.settingsTimes', {
+                              rest: Math.round(config.minOffSec / 60),
+                              maxRun: config.maxRunMin,
+                            })}
+                          </Muted>
+                          <Muted>{t('addDevice.settingsChange')}</Muted>
+                        </>
+                      ) : (
+                        <Muted>{t('settings.waitingBody')}</Muted>
+                      )}
+                    </View>
+                  )}
+                  <AppButton
+                    variant={state?.setupDone === false ? 'ghost' : undefined}
+                    label={t('addDevice.goHome')}
+                    onPress={() => router.dismissTo('/')}
+                    style={styles.stretch}
+                  />
+                </>
+              ) : timedOut ? (
+                <>
+                  <MaterialCommunityIcons name="wifi-alert" size={44} color={colors.warning} />
+                  <Text style={[typography.heading, { color: colors.text }]}>
+                    {t('addDevice.timeoutTitle')}
+                  </Text>
+                  <Muted>{t('addDevice.timeoutTips')}</Muted>
+                  <AppButton
+                    label={t('addDevice.waitAgain')}
+                    onPress={() => {
+                      setTimedOut(false);
+                      setWaitStart(Date.now());
+                    }}
+                    style={styles.stretch}
+                  />
+                </>
+              ) : (
+                <>
+                  <ActivityIndicator size="large" color={colors.primary} />
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={[typography.bodyStrong, { color: colors.text }]}
+                  >
+                    {t('addDevice.waiting')}
+                  </Text>
+                </>
+              )}
+            </GlassCard>
+          )}
         </>
       )}
 
@@ -385,6 +432,12 @@ const styles = StyleSheet.create({
   gap: { gap: 12 },
   stretch: { alignSelf: 'stretch' },
   center: { alignItems: 'center', gap: 12 },
+  summary: {
+    alignSelf: 'stretch',
+    gap: 4,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 12,
+  },
   steps: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12 },
   stepWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
   stepLine: { flex: 1, height: 2, borderRadius: 1, marginRight: 4 },

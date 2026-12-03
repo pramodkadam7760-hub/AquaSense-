@@ -1,8 +1,8 @@
-// Realtime Database rules tests for claiming / releasing a tank (no server, Spark plan).
+// Realtime Database rules tests: claiming / releasing a tank and the controller account (Spark plan).
 // Runs against the local Database emulator over REST with unsigned test tokens:
 //
 //   npx --yes firebase-tools@13.29.1 emulators:exec --only database --project demo-aquasense \
-//     "node --test rules-tests/"
+//     "node --test rules-tests/claim.rules.test.mjs"
 //
 // (firebase-tools 13 is used because newer versions need Java 21 for the emulators.)
 import assert from 'node:assert/strict';
@@ -217,5 +217,91 @@ describe('account data', () => {
     assert.equal((await set('carol', 'users/carol/notes', 'x')).ok, false);
     assert.equal((await set('carol', 'users/bob', null)).ok, false);
     assert.ok((await set('carol', 'users/carol', null)).ok);
+  });
+});
+
+// The controller signs in as `device_<ID>` (account made by tools/register-device.mjs).
+describe('controller account', () => {
+  const CTRL = `device_${DEV}`;
+  const OTHER = 'device_AQS-0A1B2D';
+  const cfg = (by) => ({
+    startPct: 25,
+    stopPct: 90,
+    autoRefill: false,
+    fullCm: 30,
+    emptyCm: 160,
+    minOffSec: 180,
+    maxRunMin: 45,
+    updatedAt: TS,
+    updatedBy: by,
+  });
+  it('writes its own state, events and firmware version', async () => {
+    assert.ok((await set(CTRL, `devices/${DEV}/state`, { motorOn: false, updatedAt: TS })).ok);
+    assert.ok((await call('POST', CTRL, `devices/${DEV}/events`, { type: 'device_boot', at: TS })).ok);
+    assert.ok((await set(CTRL, `devices/${DEV}/info/fw`, '1.3.0')).ok);
+  });
+  it('reads its own config, schedules and commands', async () => {
+    assert.ok((await get(CTRL, `devices/${DEV}/config`)).ok);
+    assert.ok((await get(CTRL, `devices/${DEV}/schedules`)).ok);
+    assert.ok((await get(CTRL, `devices/${DEV}/commands`)).ok);
+  });
+  it('publishes its own calibration as config, signed as itself', async () => {
+    assert.ok((await set(CTRL, `devices/${DEV}/config`, cfg(CTRL))).ok);
+    assert.equal((await set(CTRL, `devices/${DEV}/config`, cfg('carol'))).ok, false);
+    assert.equal(
+      (await set(CTRL, `devices/${DEV}/config`, { ...cfg(CTRL), startPct: 2 })).ok,
+      false,
+    );
+  });
+  it('removes its own settings when it is not set up (after factory reset)', async () => {
+    assert.ok((await set(CTRL, `devices/${DEV}/config`, null)).ok);
+    assert.equal((await get('owner', `devices/${DEV}/config`)).val, null);
+    assert.ok((await set(CTRL, `devices/${DEV}/config`, cfg(CTRL))).ok);
+  });
+  it('answers a command the owner sent', async () => {
+    const sent = await call('POST', 'carol', `devices/${DEV}/commands`, {
+      cmd: 'motor_on',
+      by: 'carol',
+      at: TS,
+      status: 'pending',
+    });
+    assert.ok(sent.ok, JSON.stringify(sent.val));
+    const path = `devices/${DEV}/commands/${sent.val.name}`;
+    assert.ok((await call('PATCH', CTRL, path, { status: 'done', doneAt: TS })).ok);
+    assert.equal((await get('carol', `${path}/status`)).val, 'done');
+  });
+  it('the owner can send the tank setup (activate) with its settings', async () => {
+    const sent = await call('POST', 'carol', `devices/${DEV}/commands`, {
+      cmd: 'activate',
+      by: 'carol',
+      at: TS,
+      status: 'pending',
+      settings: { emptyCm: 160, fullCm: 30, fillMin: 20, startPct: 30, stopPct: 95, autoRefill: true },
+    });
+    assert.ok(sent.ok, JSON.stringify(sent.val));
+    assert.equal(
+      (await call('POST', 'carol', `devices/${DEV}/commands`, { cmd: 'open_valve', by: 'carol', at: TS, status: 'pending' })).ok,
+      false,
+    );
+  });
+  it('only the owner can ask for a factory reset', async () => {
+    const cmd = { cmd: 'factory_reset', by: 'carol', at: TS, status: 'pending' };
+    assert.ok((await call('POST', 'carol', `devices/${DEV}/commands`, cmd)).ok);
+    assert.equal(
+      (await call('POST', 'bob', `devices/${DEV}/commands`, { ...cmd, by: 'bob' })).ok,
+      false,
+    );
+  });
+  it('cannot touch another controller, ownership or claim codes', async () => {
+    assert.equal((await set(OTHER, `devices/${DEV}/state`, { updatedAt: TS })).ok, false);
+    assert.equal((await set(OTHER, `devices/${DEV}/config`, cfg(OTHER))).ok, false);
+    assert.equal((await get(OTHER, `devices/${DEV}/config`)).ok, false);
+    assert.equal((await set(CTRL, `devices/${DEV}/info/ownerUid`, CTRL)).ok, false);
+    assert.equal((await set(CTRL, `devices/${DEV}/public/claimed`, false)).ok, false);
+    assert.equal((await get(CTRL, `claimCodes/${DEV}`)).ok, false);
+  });
+  it('users cannot write controller-only data', async () => {
+    assert.equal((await set('carol', `devices/${DEV}/state`, { updatedAt: TS })).ok, false);
+    assert.equal((await set('carol', `devices/${DEV}/info/fw`, '9.9.9')).ok, false);
   });
 });

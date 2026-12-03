@@ -12,8 +12,10 @@ import type {
   DeviceInfo,
   DeviceState,
   EventType,
+  Fault,
   RejectReason,
   Schedule,
+  StopReason,
 } from '@/types/aquasense';
 import type { AuthErrorCode } from './AuthService';
 import type { ServiceErrorCode } from './DeviceService';
@@ -23,8 +25,24 @@ const numOrNull = num.nullable().catch(null);
 const str = z.string();
 
 const MODES = ['STARTUP_DELAY', 'IDLE', 'RUNNING', 'RESTING', 'FAULT'] as const;
-const FAULTS = ['none', 'LINK_LOST', 'SENSOR', 'MAX_RUN'] as const;
-const STOPS = ['none', 'tank_full', 'manual', 'link_lost', 'sensor', 'max_run', 'schedule_pause'] as const;
+const FAULTS = [
+  'none',
+  'LINK_LOST',
+  'SENSOR',
+  'MAX_RUN',
+  'NO_FLOW',
+  'POWER',
+] as const satisfies readonly Fault[];
+const STOPS = [
+  'none',
+  'tank_full',
+  'manual',
+  'link_lost',
+  'sensor',
+  'max_run',
+  'no_flow',
+  'schedule_pause',
+] as const satisfies readonly StopReason[];
 const STARTS = ['level_low', 'schedule', 'manual_app', 'manual_local'] as const;
 const REJECTS = [
   'tank_full',
@@ -37,7 +55,11 @@ const REJECTS = [
   'no_fault',
   'startup_delay',
   'pause_window',
-] as const;
+  'already_set_up',
+  'not_paired',
+  'no_reading',
+  'invalid_settings',
+] as const satisfies readonly RejectReason[];
 const EVENT_TYPES = [
   'motor_on',
   'motor_off',
@@ -75,6 +97,8 @@ const stateSchema = z.object({
   nodeSnr: numOrNull,
   wifiRssi: numOrNull,
   fw: str.catch(''),
+  // Controllers before 1.3.0 never report it, and they are always set up on the controller.
+  setupDone: z.boolean().catch(true),
   updatedAt: num,
 });
 
@@ -126,6 +150,27 @@ export function parseConfig(v: unknown): DeviceConfig | null {
   return configSchemaLoose.parse(v);
 }
 
+const configSchemaStrict = z.object({
+  startPct: num,
+  stopPct: num,
+  autoRefill: z.boolean(),
+  fullCm: num,
+  emptyCm: num,
+  minOffSec: num,
+  maxRunMin: num,
+  updatedAt: num.catch(0),
+  updatedBy: str.catch(''),
+});
+
+/**
+ * The settings to change, only when the controller has shared all of them. Never filled in with
+ * defaults: saving a change on top of defaults would overwrite the controller's calibration.
+ */
+export function parseConfigForEdit(v: unknown): DeviceConfig | null {
+  const r = configSchemaStrict.safeParse(v);
+  return r.success ? r.data : null;
+}
+
 /** `/schedules` map → list. Entries that fail validation are skipped. */
 export function parseSchedules(v: unknown): Schedule[] {
   if (!isObject(v)) return [];
@@ -166,7 +211,9 @@ export function commandOutcome(v: unknown): CommandResult | null {
   const status = v.status;
   if (status === 'done') return { status: 'done' };
   if (status === 'rejected') {
-    const reason = REJECTS.includes(v.reason as RejectReason) ? (v.reason as RejectReason) : undefined;
+    const reason = REJECTS.includes(v.reason as RejectReason)
+      ? (v.reason as RejectReason)
+      : undefined;
     return reason ? { status: 'rejected', reason } : { status: 'rejected' };
   }
   if (status === 'expired') return { status: 'timeout' };

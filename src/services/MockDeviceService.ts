@@ -22,6 +22,7 @@ import type {
   Fault,
   Schedule,
   ScheduleInput,
+  TankSetup,
 } from '@/types/aquasense';
 import {
   CLAIM_CODE_RE,
@@ -31,12 +32,14 @@ import {
   validateConfigPatch,
   validateScheduleSet,
   validateTankLitres,
+  validateTankSetup,
 } from '@/lib/validation';
 import { ServiceError, type DeviceService, type Unsubscribe } from './DeviceService';
 import { MOCK_UID } from './MockAuthService';
 import {
   applyCommand,
   createWorld,
+  factoryReset,
   forceFault,
   reboot,
   seedHistory,
@@ -98,6 +101,8 @@ export interface MockDebugApi {
   forceFault(deviceId: string, fault: Exclude<Fault, 'none'>): void;
   setLevel(deviceId: string, pct: number): void;
   reboot(deviceId: string): void;
+  /** Controller `factory` reset: the tank needs setting up again (tests the setup screens). */
+  factoryReset(deviceId: string): void;
   subscribe(cb: () => void): Unsubscribe;
 }
 
@@ -432,9 +437,25 @@ export class MockDeviceService implements DeviceService, MockDebugApi {
   }
 
   async sendCommand(deviceId: string, cmd: CommandName): Promise<CommandResult> {
+    return this.runCommand(deviceId, cmd);
+  }
+
+  async activateSetup(deviceId: string, setup: TankSetup): Promise<CommandResult> {
+    const r = validateTankSetup(setup);
+    if (!r.ok) throw new ServiceError('validation', r.errors);
+    const result = await this.runCommand(deviceId, 'activate', r.value);
+    this.persist();
+    return result;
+  }
+
+  private async runCommand(
+    deviceId: string,
+    cmd: CommandName,
+    setup?: TankSetup,
+  ): Promise<CommandResult> {
     const w = this.world(deviceId);
     await delay(COMMAND_REPLY_MS);
-    const result = applyCommand(w, cmd, Date.now());
+    const result = applyCommand(w, cmd, Date.now(), setup);
     if (!result) {
       await delay(COMMAND_TIMEOUT_MS - COMMAND_REPLY_MS);
       return { status: 'timeout' };
@@ -482,6 +503,10 @@ export class MockDeviceService implements DeviceService, MockDebugApi {
 
   reboot(deviceId: string): void {
     this.debugAction(deviceId, (w, now) => reboot(w, now));
+  }
+
+  factoryReset(deviceId: string): void {
+    this.debugAction(deviceId, (w, now) => factoryReset(w, now));
   }
 
   subscribe(cb: () => void): Unsubscribe {

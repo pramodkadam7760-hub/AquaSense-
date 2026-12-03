@@ -2,7 +2,7 @@
 // Messages are i18n keys (see src/i18n/en.json → "validation").
 import { z } from 'zod';
 
-import type { DeviceConfig, Schedule, ScheduleInput } from '@/types/aquasense';
+import type { DeviceConfig, Schedule, ScheduleInput, TankSetup } from '@/types/aquasense';
 import { HHMM_RE, hhmmToMinutes } from './time';
 
 export const LIMITS = {
@@ -17,12 +17,14 @@ export const LIMITS = {
   minOffSecMin: 30,
   minOffMinUi: 1,
   minOffMaxUi: 30,
-  maxRunMin: 1,
+  maxRunMin: 3, // the controller's no-flow check (>= 2 min) must fit inside the max run time
   maxRunMax: 240,
   tankLitresMin: 100,
   tankLitresMax: 100000,
   schedulesMax: 8,
   labelMax: 30,
+  fillMinMin: 4, // tank setup: minutes to fill an empty tank (same as the controller)
+  fillMinMax: 160,
 } as const;
 
 const int = () => z.number().int().finite();
@@ -56,6 +58,36 @@ export const configSchema = z
     }
   });
 
+/** First-time tank setup (app wizard). The controller checks the same rules on `activate`. */
+export const tankSetupSchema = z
+  .object({
+    emptyCm: int().max(LIMITS.emptyCmMax, 'validation.emptyCmMax'),
+    fullCm: int().min(LIMITS.fullCmMin, 'validation.fullCmMin'),
+    fillMin: int()
+      .min(LIMITS.fillMinMin, 'validation.fillMinRange')
+      .max(LIMITS.fillMinMax, 'validation.fillMinRange'),
+    startPct: int()
+      .min(LIMITS.startPctMin, 'validation.startPctRange')
+      .max(LIMITS.startPctMax, 'validation.startPctRange'),
+    stopPct: int()
+      .min(LIMITS.stopPctMin, 'validation.stopPctRange')
+      .max(LIMITS.stopPctMax, 'validation.stopPctRange'),
+    autoRefill: z.boolean(),
+  })
+  .superRefine((c, ctx) => {
+    if (c.emptyCm < c.fullCm + LIMITS.emptyCmGapMin) {
+      ctx.addIssue({ code: 'custom', path: ['emptyCm'], message: 'validation.emptyCmGap' });
+    }
+    if (c.stopPct < c.startPct + LIMITS.stopStartGapMin) {
+      ctx.addIssue({ code: 'custom', path: ['stopPct'], message: 'validation.stopStartGap' });
+    }
+  });
+
+/** Safety cut-off the controller derives from the fill time (firmware: ceil(1.5 × minutes)). */
+export function maxRunForFill(fillMin: number): number {
+  return Math.min(LIMITS.maxRunMax, Math.ceil(fillMin * 1.5));
+}
+
 export const tankLitresSchema = int()
   .min(LIMITS.tankLitresMin, 'validation.tankLitresRange')
   .max(LIMITS.tankLitresMax, 'validation.tankLitresRange');
@@ -68,6 +100,12 @@ export const CLAIM_CODE_RE = /^[A-Za-z0-9]{8}$/;
 export const claimQrSchema = z.object({
   deviceId: z.string().regex(DEVICE_ID_RE, 'validation.deviceIdFormat'),
   claim: z.string().regex(CLAIM_CODE_RE, 'validation.claimCodeFormat'),
+  /** Setup hotspot password (16 lowercase hex), printed by tools/register-device.mjs. Optional. */
+  hotspot: z
+    .string()
+    .regex(/^[0-9a-f]{16}$/)
+    .optional()
+    .catch(undefined),
 });
 
 const hhmm = z.string().regex(HHMM_RE, 'validation.timeFormat');
@@ -127,6 +165,11 @@ export function validateConfigPatch(
   patch: Partial<DeviceConfig>,
 ): ValidationResult<DeviceConfig> {
   return validateConfig({ ...current, ...patch });
+}
+
+export function validateTankSetup(input: TankSetup): ValidationResult<TankSetup> {
+  const r = tankSetupSchema.safeParse(input);
+  return r.success ? { ok: true, value: r.data } : { ok: false, errors: toFieldErrors(r.error) };
 }
 
 export function validateTankLitres(v: number): string | null {

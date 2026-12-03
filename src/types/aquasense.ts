@@ -2,9 +2,17 @@
 // The ESP32 firmware uses the same names. Do not rename.
 
 export type Mode = 'STARTUP_DELAY' | 'IDLE' | 'RUNNING' | 'RESTING' | 'FAULT';
-export type Fault = 'none' | 'LINK_LOST' | 'SENSOR' | 'MAX_RUN';
+// NO_FLOW: level did not rise while pumping. POWER: controller kept restarting as the pump switched.
+export type Fault = 'none' | 'LINK_LOST' | 'SENSOR' | 'MAX_RUN' | 'NO_FLOW' | 'POWER';
 export type StopReason =
-  'none' | 'tank_full' | 'manual' | 'link_lost' | 'sensor' | 'max_run' | 'schedule_pause';
+  | 'none'
+  | 'tank_full'
+  | 'manual'
+  | 'link_lost'
+  | 'sensor'
+  | 'max_run'
+  | 'no_flow'
+  | 'schedule_pause';
 export type StartReason = 'level_low' | 'schedule' | 'manual_app' | 'manual_local';
 
 export interface DeviceInfo {
@@ -32,6 +40,8 @@ export interface DeviceState {
   nodeSnr: number | null; // dB
   wifiRssi: number | null; // controller Wi-Fi dBm
   fw: string;
+  /** False until the tank has been set up (in the app or on the controller's setup page). */
+  setupDone: boolean;
   updatedAt: number; // controller writes on every change and every 60 s
 }
 
@@ -61,7 +71,18 @@ export interface Schedule {
 }
 export type ScheduleInput = Omit<Schedule, 'id' | 'updatedAt'>;
 
-export type CommandName = 'motor_on' | 'motor_off' | 'reset_fault';
+/** `factory_reset`: tank setup back to defaults (owner only); the tank must be set up again. */
+export type CommandName = 'motor_on' | 'motor_off' | 'reset_fault' | 'activate' | 'factory_reset';
+
+/** First-time tank setup done in the app; sent with the `activate` command. */
+export interface TankSetup {
+  emptyCm: number; // sensor to water at 0 % (outlet level)
+  fullCm: number; // sensor to water at 100 % (desired full waterline)
+  fillMin: number; // rough time to fill an empty tank; max run = 1.5 × this
+  startPct: number;
+  stopPct: number;
+  autoRefill: boolean;
+}
 export type CommandStatus = 'pending' | 'done' | 'rejected' | 'expired';
 export type RejectReason =
   | 'tank_full'
@@ -73,7 +94,12 @@ export type RejectReason =
   | 'not_running'
   | 'no_fault'
   | 'startup_delay'
-  | 'pause_window';
+  | 'pause_window'
+  // `activate` (tank setup)
+  | 'already_set_up'
+  | 'not_paired'
+  | 'no_reading'
+  | 'invalid_settings';
 
 export interface Command {
   cmd: CommandName;
@@ -82,6 +108,7 @@ export interface Command {
   status: CommandStatus;
   reason?: RejectReason; // when rejected
   doneAt?: number;
+  settings?: TankSetup; // `activate` only
 }
 export interface CommandResult {
   status: 'done' | 'rejected' | 'timeout';

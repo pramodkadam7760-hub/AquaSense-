@@ -39,6 +39,8 @@ const COPY = {
       LINK_LOST: 'Lost contact with the tank sensor. Pump stopped for safety.',
       SENSOR: 'No reading from the tank sensor. Please check it.',
       MAX_RUN: 'The pump ran too long. Check for leaks, then reset.',
+      NO_FLOW: 'The pump ran but the tank level did not rise. Check the water source and valve, then reset.',
+      POWER: 'The controller restarted each time the pump switched on. Check its power supply, then reset.',
     },
   },
   hi: {
@@ -56,6 +58,8 @@ const COPY = {
       LINK_LOST: 'टैंक सेंसर से संपर्क टूट गया। सुरक्षा के लिए पंप रोक दिया गया।',
       SENSOR: 'टैंक सेंसर की रीडिंग नहीं मिल रही। कृपया जाँचें।',
       MAX_RUN: 'पंप बहुत देर चला। रिसाव जाँचें, फिर रीसेट करें।',
+      NO_FLOW: 'पंप चला, पर टंकी का स्तर नहीं बढ़ा। पानी का स्रोत और वाल्व जाँचें, फिर रीसेट करें।',
+      POWER: 'पंप चालू होते ही कंट्रोलर बार-बार रीस्टार्ट हुआ। बिजली सप्लाई जाँचें, फिर रीसेट करें।',
     },
   },
   kn: {
@@ -73,6 +77,8 @@ const COPY = {
       LINK_LOST: 'ಟ್ಯಾಂಕ್ ಸೆನ್ಸರ್ ಸಂಪರ್ಕ ಕಡಿತಗೊಂಡಿದೆ. ಸುರಕ್ಷತೆಗಾಗಿ ಪಂಪ್ ನಿಲ್ಲಿಸಲಾಗಿದೆ.',
       SENSOR: 'ಟ್ಯಾಂಕ್ ಸೆನ್ಸರ್‌ನಿಂದ ಓದು ಲಭ್ಯವಿಲ್ಲ. ದಯವಿಟ್ಟು ಪರಿಶೀಲಿಸಿ.',
       MAX_RUN: 'ಪಂಪ್ ಹೆಚ್ಚು ಸಮಯ ಓಡಿದೆ. ಸೋರಿಕೆ ಪರಿಶೀಲಿಸಿ, ನಂತರ ಮರುಹೊಂದಿಸಿ.',
+      NO_FLOW: 'ಪಂಪ್ ಓಡಿದರೂ ಟ್ಯಾಂಕ್ ಮಟ್ಟ ಏರಲಿಲ್ಲ. ನೀರಿನ ಮೂಲ ಮತ್ತು ವಾಲ್ವ್ ಪರಿಶೀಲಿಸಿ, ನಂತರ ಮರುಹೊಂದಿಸಿ.',
+      POWER: 'ಪಂಪ್ ಆನ್ ಆದಾಗಲೆಲ್ಲಾ ಕಂಟ್ರೋಲರ್ ಮರುಪ್ರಾರಂಭವಾಯಿತು. ವಿದ್ಯುತ್ ಸರಬರಾಜು ಪರಿಶೀಲಿಸಿ, ನಂತರ ಮರುಹೊಂದಿಸಿ.',
     },
   },
 };

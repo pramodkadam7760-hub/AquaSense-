@@ -40,6 +40,7 @@ function state(p: Partial<DeviceState> = {}): DeviceState {
     nodeSnr: 7,
     wifiRssi: -60,
     fw: '1.0.0',
+    setupDone: true,
     updatedAt: NOW,
     ...p,
   };
@@ -85,9 +86,12 @@ describe('motorAction (H4 order)', () => {
   it('2. startup delay', () => {
     expect(block(state({ mode: 'STARTUP_DELAY', nodeOnline: false }))).toBe('startup');
   });
-  it('3. fault, and MAX_RUN becomes reset', () => {
+  it('3. fault, and latched faults (MAX_RUN, NO_FLOW, POWER) become reset', () => {
     expect(block(state({ mode: 'FAULT', fault: 'LINK_LOST', nodeOnline: false }))).toBe('fault');
+    expect(block(state({ mode: 'FAULT', fault: 'SENSOR' }))).toBe('fault');
     expect(block(state({ mode: 'FAULT', fault: 'MAX_RUN' }))).toBe('reset_fault');
+    expect(block(state({ mode: 'FAULT', fault: 'NO_FLOW' }))).toBe('reset_fault');
+    expect(block(state({ mode: 'FAULT', fault: 'POWER' }))).toBe('reset_fault');
   });
   it('4. node offline before level checks', () => {
     expect(block(state({ nodeOnline: false, levelPct: null }))).toBe('node_offline');

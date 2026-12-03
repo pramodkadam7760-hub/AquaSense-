@@ -1,15 +1,18 @@
 // Advanced (installer) settings — spec 7.6 T4: calibration, pump protection, diagnostics.
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import Svg, { ClipPath, Defs, G, Line, Rect } from 'react-native-svg';
 
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { SaveStatus } from '@/components/SaveStatus';
 import { Screen, SubHeader } from '@/components/Screen';
 import { GlassCard } from '@/components/liquid/GlassCard';
 import { useLoop } from '@/hooks/useLoop';
 import { AppButton, LinkButton, Pill, Row, TextField } from '@/components/ui';
+import { useCommand } from '@/hooks/useCommand';
 import { applyStatus, useDeviceConfig } from '@/hooks/useDeviceConfig';
 import { useSelectedDevice } from '@/hooks/useDevices';
 import { useDeviceState } from '@/hooks/useDeviceState';
@@ -126,8 +129,36 @@ export default function AdvancedSettingsScreen() {
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [showDiag, setShowDiag] = useState(false);
+  // "Reset tank setup": the controller's factory reset (keeps sensor pairing, Wi-Fi and login)
+  const { send, pending } = useCommand(deviceId);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const resetSetup = async () => {
+    setConfirmReset(false);
+    const r = await send('factory_reset');
+    if (r.status === 'done') {
+      showToast(t('advanced.resetDone'), 'success');
+      router.dismissTo('/');
+    } else if (r.status === 'timeout') {
+      showToast(t('advanced.resetTimeout'), 'error');
+    } else {
+      showToast(t('home.toastRejected', { reason: t(`reason.${r.reason ?? 'unknown'}`) }), 'error');
+    }
+  };
 
-  if (!config) return <Screen header={<SubHeader title={t('advanced.title')} />}>{null}</Screen>;
+  if (!config) {
+    return (
+      <Screen header={<SubHeader title={t('advanced.title')} />}>
+        <GlassCard style={styles.gap}>
+          <Text style={[typography.bodyStrong, { color: colors.text }]}>
+            {t('settings.waitingTitle')}
+          </Text>
+          <Text style={[typography.caption, { color: colors.textMuted }]}>
+            {t('settings.waitingBody')}
+          </Text>
+        </GlassCard>
+      </Screen>
+    );
+  }
 
   const base: Draft = {
     fullCm: String(config.fullCm),
@@ -317,6 +348,27 @@ export default function AdvancedSettingsScreen() {
             </View>
           ))}
       </GlassCard>
+
+      <GlassCard style={styles.list}>
+        <Row
+          icon="restore"
+          label={t('advanced.resetSetup')}
+          value={pending === 'factory_reset' ? t('advanced.resetting') : undefined}
+          onPress={() => pending == null && setConfirmReset(true)}
+          danger
+          divider={false}
+        />
+      </GlassCard>
+
+      <ConfirmSheet
+        visible={confirmReset}
+        title={t('advanced.resetTitle')}
+        message={t('advanced.resetBody')}
+        confirmLabel={t('advanced.resetConfirm')}
+        variant="danger"
+        onCancel={() => setConfirmReset(false)}
+        onConfirm={() => void resetSetup()}
+      />
     </Screen>
   );
 }

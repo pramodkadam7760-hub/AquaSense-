@@ -18,11 +18,12 @@ import type {
   Schedule,
   StartReason,
   StopReason,
+  TankSetup,
 } from '@/types/aquasense';
 import { DEFAULT_CONFIG } from '@/lib/defaults';
 import { clamp, distanceFromLevel, motorOnRejection } from '@/lib/level';
 import { addDays, hhmmToMinutes, istParts, istStartOfDay } from '@/lib/time';
-import { isInPauseWindow } from '@/lib/validation';
+import { isInPauseWindow, maxRunForFill, validateTankSetup } from '@/lib/validation';
 
 export interface SimOptions {
   /** Time compression for level physics and timers (1 = rates from the spec). */
@@ -115,6 +116,7 @@ export function createWorld(p: CreateWorldParams): SimWorld {
     nodeSnr: SIM.nodeSnr,
     wifiRssi: SIM.wifiRssi,
     fw: SIM.fw,
+    setupDone: true,
     updatedAt: bootAt,
   };
   const w: SimWorld = {
@@ -219,6 +221,8 @@ const FAULT_STOP: Record<Exclude<Fault, 'none'>, StopReason> = {
   LINK_LOST: 'link_lost',
   SENSOR: 'sensor',
   MAX_RUN: 'max_run',
+  NO_FLOW: 'no_flow',
+  POWER: 'none', // raised at boot, the pump is already off
 };
 
 function raiseFault(w: SimWorld, fault: Exclude<Fault, 'none'>, now: number): void {
@@ -290,6 +294,13 @@ export function tick(w: SimWorld, now: number): void {
       pushEvent(w, { type: 'node_battery_low', at: now, battMv: s.nodeBattMv });
     }
     if (!h.lowBattery) h.lowBattReported = false;
+  }
+
+  // Not set up yet (or after a factory reset): live readings only, the pump never runs.
+  if (!s.setupDone) {
+    s.mode = 'STARTUP_DELAY';
+    if (cloudReachable(w)) publish(w, now);
+    return;
   }
 
   // 3. State machine
@@ -405,7 +416,12 @@ function publish(w: SimWorld, now: number): void {
  * Apply a command as the controller would. Returns null when the controller can't be reached
  * (device offline) — the caller treats that as a timeout.
  */
-export function applyCommand(w: SimWorld, cmd: CommandName, now: number): CommandResult | null {
+export function applyCommand(
+  w: SimWorld,
+  cmd: CommandName,
+  now: number,
+  setup?: TankSetup,
+): CommandResult | null {
   if (!cloudReachable(w) || now < w.hidden.bootAt) return null;
   tick(w, now);
   const s = w.live;
@@ -425,9 +441,43 @@ export function applyCommand(w: SimWorld, cmd: CommandName, now: number): Comman
       else if (s.fault === 'SENSOR' && w.hidden.levelUnknown) reason = 'fault';
       else clearFault(w, now);
       break;
+    case 'factory_reset':
+      factoryReset(w, now);
+      break;
+    case 'activate': {
+      // Same checks and order as the firmware (phone_setup.h commissionTank)
+      const v = setup ? validateTankSetup(setup) : null;
+      if (s.setupDone) reason = 'already_set_up';
+      else if (!s.nodeOnline || s.distanceCm == null) reason = 'no_reading';
+      else if (!v?.ok) reason = 'invalid_settings';
+      else if (s.distanceCm > v.value.emptyCm + 30) reason = 'invalid_settings';
+      else applySetup(w, v.value, now);
+      break;
+    }
   }
   publish(w, now);
   return reason ? { status: 'rejected', reason } : { status: 'done' };
+}
+
+/** The controller saves the tank setup and shares it as its settings (`updatedBy` = itself). */
+function applySetup(w: SimWorld, setup: TankSetup, now: number): void {
+  const config: DeviceConfig = {
+    ...w.config,
+    emptyCm: setup.emptyCm,
+    fullCm: setup.fullCm,
+    startPct: setup.startPct,
+    stopPct: setup.stopPct,
+    autoRefill: setup.autoRefill,
+    maxRunMin: maxRunForFill(setup.fillMin),
+    updatedAt: now,
+    updatedBy: `device_${w.deviceId}`,
+  };
+  w.config = config;
+  w.appliedConfig = { ...config };
+  w.versions.config += 1;
+  w.live.setupDone = true;
+  w.live.mode = 'RESTING';
+  w.live.restEndsAt = now + restMs(w);
 }
 
 export function writeConfig(w: SimWorld, config: DeviceConfig): void {
@@ -485,6 +535,17 @@ export function reboot(w: SimWorld, now: number): void {
   s.mode = 'STARTUP_DELAY';
   w.hidden.bootAt = now;
   pushEvent(w, { type: 'device_boot', at: now, levelPct: s.levelPct });
+  tick(w, now);
+}
+
+/** Controller `factory` reset: settings back to defaults, the tank must be set up again. */
+export function factoryReset(w: SimWorld, now: number): void {
+  tick(w, now);
+  if (w.live.motorOn) stopMotor(w, 'manual', now);
+  w.live.fault = 'none';
+  w.live.restEndsAt = null;
+  w.live.setupDone = false;
+  w.live.mode = 'STARTUP_DELAY';
   tick(w, now);
 }
 

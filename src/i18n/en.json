@@ -59,6 +59,7 @@
     "invalid_device_id": "Device ID should look like AQS-A1B2C3.",
     "not_found": "This device is no longer available.",
     "validation": "Please check the highlighted values.",
+    "not_ready": "Waiting for the controller. It shares its settings once its setup is saved and it is on Wi-Fi.",
     "network": "No internet connection. Please try again.",
     "unknown": "Something went wrong. Please try again."
   },
@@ -70,7 +71,7 @@
     "stopPctRange": "Stop: 50–100 %",
     "stopStartGap": "Keep 15 % between start and stop",
     "minOffRange": "Rest time must be between 1 and 30 minutes",
-    "maxRunRange": "Maximum run time must be between 1 and 240 minutes",
+    "maxRunRange": "Maximum run time must be between 3 and 240 minutes",
     "tankLitresRange": "Tank capacity must be between 100 and 100000 litres",
     "nameRequired": "Please enter a name",
     "deviceIdFormat": "Device ID should look like AQS-A1B2C3",
@@ -82,7 +83,8 @@
     "pauseSameTime": "Start and end time cannot be the same",
     "schedulesMax": "You can have at most 8 schedules",
     "pauseOverlap": "This pause window overlaps another pause window",
-    "numberRequired": "Enter a number"
+    "numberRequired": "Enter a number",
+    "fillMinRange": "Fill time: 4–160 min"
   },
   "time": {
     "justNow": "just now",
@@ -138,12 +140,16 @@
       "none": "None",
       "LINK_LOST": "Lost contact with tank sensor",
       "SENSOR": "Tank sensor problem",
-      "MAX_RUN": "Motor ran too long"
+      "MAX_RUN": "Motor ran too long",
+      "NO_FLOW": "Water not rising",
+      "POWER": "Controller power problem"
     },
     "long": {
       "LINK_LOST": "Lost the tank sensor. Pump stopped for safety.",
       "SENSOR": "No reading from the tank sensor. Please check it.",
-      "MAX_RUN": "Pump ran over {{min}} min. Check for leaks, then tap Reset."
+      "MAX_RUN": "Pump ran over {{min}} min. Check for leaks, then tap Reset.",
+      "NO_FLOW": "Pump ran but the tank level did not rise. Check the water source and valve, then tap Reset.",
+      "POWER": "The controller restarted each time the pump switched on. Check its power supply, then tap Reset."
     }
   },
   "stopReason": {
@@ -153,6 +159,7 @@
     "link_lost": "lost contact with tank sensor",
     "sensor": "tank sensor problem",
     "max_run": "ran too long",
+    "no_flow": "water not rising",
     "schedule_pause": "pause window"
   },
   "startReason": {
@@ -171,7 +178,12 @@
     "not_running": "motor is not running",
     "no_fault": "there is no fault to reset",
     "startup_delay": "controller is starting up",
-    "pause_window": "inside a pause window"
+    "pause_window": "inside a pause window",
+    "already_set_up": "tank is already set up",
+    "not_paired": "no tank sensor paired",
+    "no_reading": "no fresh sensor reading",
+    "invalid_settings": "settings not accepted",
+    "unknown": "the controller could not do this (update its firmware?)"
   },
   "home": {
     "noDevicesTitle": "Add your tank",
@@ -295,7 +307,13 @@
     "mockHint": "Demo: any AQS-XXXXXX + 8-letter code",
     "stepScan": "Scan",
     "stepName": "Name",
-    "stepWifi": "Wi-Fi"
+    "stepWifi": "Wi-Fi",
+    "settingsTitle": "Your controller's settings",
+    "settingsLevels": "Starts at {{start}} % · stops at {{stop}} %",
+    "settingsAutoOn": "Auto refill: on",
+    "settingsAutoOff": "Auto refill: off",
+    "settingsTimes": "Rest {{rest}} min · max run {{maxRun}} min",
+    "settingsChange": "You can change these any time in More."
   },
   "schedule": {
     "empty": "No schedules yet",
@@ -358,6 +376,7 @@
         "link_lost": "Stopped · sensor lost",
         "sensor": "Stopped · sensor problem",
         "max_run": "Stopped · ran too long",
+        "no_flow": "Stopped · water not rising",
         "schedule_pause": "Stopped · quiet hours",
         "none": "Pump stopped"
       },
@@ -434,7 +453,9 @@
     "deleteAccount": "Delete account",
     "deleteAccountTitle": "Delete your account?",
     "deleteAccountBody": "Your login and app data are deleted. Your tanks are removed from this account. This cannot be undone.",
-    "deleteAccountDone": "Account deleted"
+    "deleteAccountDone": "Account deleted",
+    "waitingTitle": "Waiting for the controller's settings",
+    "waitingBody": "They appear here once the controller is set up and connected to home Wi-Fi."
   },
   "advanced": {
     "title": "Advanced",
@@ -468,7 +489,14 @@
     "tankPct": "Tank {{pct}} %",
     "useNow": "Use now",
     "allGood": "All good",
-    "hasIssue": "Check"
+    "hasIssue": "Check",
+    "resetSetup": "Reset tank setup",
+    "resetting": "Resetting…",
+    "resetTitle": "Reset tank setup?",
+    "resetBody": "The pump stops and the tank must be set up again. Wi-Fi, the tank sensor and your account stay connected.",
+    "resetConfirm": "Reset",
+    "resetDone": "Tank setup reset. Set up the tank again from Home.",
+    "resetTimeout": "The controller did not answer. Check that it is online, then try again."
   },
   "notifications": {
     "title": "Notifications",
@@ -492,6 +520,14 @@
   "about": {
     "title": "About",
     "appVersion": "Version",
+    "appUpdate": "App update",
+    "updateBuiltIn": "Built into the app",
+    "checkUpdates": "Check for updates",
+    "updChecking": "Checking…",
+    "updDownloading": "Downloading… the app restarts by itself",
+    "updLatest": "You have the latest version",
+    "updFailed": "Could not check. Check your internet and try again.",
+    "updUnavailable": "Not available in this test version",
     "controllerFw": "Firmware",
     "support": "Support",
     "supportContact": "QuantumClk Technologies, Belagavi",
@@ -511,7 +547,8 @@
     "lowBattery": "Sensor battery low",
     "level": "Set level",
     "reboot": "Power cut + restore (reboot)",
-    "claimHint": "Add device: AQS-000000 → already registered; claim code 00000000 → invalid code."
+    "claimHint": "Add device: AQS-000000 → already registered; claim code 00000000 → invalid code.",
+    "factoryReset": "Factory reset (tank needs setup)"
   },
   "languages": {
     "en": "English",
@@ -594,5 +631,102 @@
   },
   "net": {
     "offline": "No internet — showing the last saved data"
+  },
+  "setup": {
+    "title": "Tank setup",
+    "stepOf": "Step {{n}} of {{total}}",
+    "back": "Back",
+    "start": "Set up tank",
+    "nextTitle": "Next: set up your tank",
+    "nextBody": "Takes about 2 minutes. You will need a measuring tape.",
+    "finishTitle": "Finish tank setup",
+    "finishBody": "The pump stays off until the tank is set up.",
+    "noTank": "Add a tank first.",
+    "alreadyTitle": "This tank is already set up",
+    "alreadyBody": "You can change its levels in More, and its calibration in More → Advanced.",
+    "offlineTitle": "Controller is not connected",
+    "offlineBody": "Setup needs the controller on home Wi-Fi. If it is not connected yet, connect it first.",
+    "sensorTitle": "Check the tank sensor",
+    "sensorBody": "Switch on the tank sensor on the lid. Its reading should appear below within a few seconds.",
+    "sensorTips": "No reading yet. Check that the sensor is switched on and its battery or adapter is connected.",
+    "liveReading": "Sensor reads {{cm}} cm to the water",
+    "noReading": "Waiting for a reading from the tank sensor…",
+    "emptyTitle": "Empty level",
+    "emptyBody": "Measure from the sensor face straight down to the outlet pipe, where water stops flowing out. This is 0 %.",
+    "emptyLabel": "Empty distance",
+    "useReading": "Use current reading ({{cm}} cm)",
+    "useReadingEmptyHint": "Use the current reading only if the water is at the outlet right now.",
+    "fullTitle": "Full level",
+    "fullBody": "Measure from the sensor face down to where the water should stop. Keep it at least 5 cm below the overflow. This is 100 %.",
+    "fullLabel": "Full distance",
+    "useReadingFullHint": "Use the current reading only if the water is at the full line right now.",
+    "fillTitle": "Fill time",
+    "fillBody": "About how many minutes does the pump take to fill an empty tank? A rough guess is fine.",
+    "fillLabel": "Time to fill",
+    "minutes": "min",
+    "cutoff": "Safety cut-off: the pump stops if it runs over {{min}} min in one go.",
+    "cutoffLabel": "Safety cut-off",
+    "levelsTitle": "When to start and stop",
+    "autoOnHint": "The pump starts by itself when the tank falls to {{start}} %.",
+    "autoOffHint": "The pump starts only when you tap Start in the app or use a schedule.",
+    "reviewTitle": "Check and activate",
+    "levelNow": "Level now",
+    "levelsLabel": "Start and stop",
+    "on": "On",
+    "off": "Off",
+    "activateHint": "The controller checks these settings and saves them. The pump can run only after this.",
+    "activate": "Activate",
+    "timeout": "The controller did not answer. Check that it is on home Wi-Fi, then try again.",
+    "rejected": {
+      "already_set_up": "This tank is already set up.",
+      "not_paired": "The controller has no tank sensor paired. Contact the installer.",
+      "no_reading": "No fresh reading from the tank sensor. Switch the sensor off and on, wait a few seconds, then try again.",
+      "invalid_settings": "The controller did not accept these values. Check the empty distance: the sensor must not read further than empty.",
+      "startup_delay": "The controller is busy with another setup. Try again in a minute."
+    },
+    "doneTitle": "Your tank is ready",
+    "doneAuto": "AquaSense starts the pump at {{start}} % and stops it at {{stop}} %.",
+    "doneManual": "Auto refill is off. Start the pump from Home, or add a schedule.",
+    "enterNumber": "Enter a number in centimetres.",
+    "emptyTooSmall": "Empty distance must be at least 45 cm (full needs 25 cm + 20 cm gap).",
+    "readingBeyondEmpty": "The sensor reads further than this. Check the empty distance."
+  },
+  "ctrlWifi": {
+    "addIntro": "Next, connect the controller to your home Wi-Fi. The app does it for you; keep your phone near the controller.",
+    "connectController": "Connect controller to Wi-Fi",
+    "joining": "Connecting to the controller…",
+    "startTitle": "Connect to the controller",
+    "startBody": "Switch on the controller. The phone connects to its setup Wi-Fi \"{{name}}\" for a moment; you stay in the app.",
+    "keyLabel": "Setup password (on the controller label)",
+    "keyFormat": "The setup password has 16 characters (0–9 and a–f). Check the controller label.",
+    "androidAsks": "Android asks once whether to connect to the controller. Tap Connect.",
+    "pickTitle": "Choose your home Wi-Fi",
+    "pickBody": "These are the networks the controller can see. It works with 2.4 GHz Wi-Fi.",
+    "scanning": "Looking for Wi-Fi networks…",
+    "noneFound": "No networks found. Move the controller closer to the router, then search again.",
+    "open": "Open",
+    "rescan": "Search again",
+    "otherNetwork": "Other network (type its name)",
+    "nameLabel": "Wi-Fi name",
+    "passwordLabel": "Wi-Fi password",
+    "only24": "The controller tests the connection before saving it.",
+    "nameRequired": "Enter the Wi-Fi name.",
+    "passwordShort": "Wi-Fi passwords have at least 8 characters.",
+    "connect": "Connect",
+    "testing": "Controller is testing the Wi-Fi… (up to 30 s)",
+    "savedTitle": "Wi-Fi saved",
+    "savedBody": "The controller is going online. This usually takes under a minute.",
+    "onlineTitle": "Controller is online",
+    "onlineBody": "You can now see and control your tank from anywhere.",
+    "manualIntro": "This phone cannot connect to the controller from inside the app. Use these steps instead:",
+    "err": {
+      "unsupported": "This phone cannot connect to the controller from inside the app.",
+      "join_failed": "Could not connect to \"{{name}}\". Check the setup password. If the controller has been on for over 15 minutes, switch it off and on (only while the pump is off), then try again.",
+      "no_answer": "The controller did not answer. Keep the phone near it and try again. If the pump is running, wait until it stops.",
+      "wrong_key": "The controller did not accept the setup password. Check the controller label.",
+      "busy": "The controller is still testing a Wi-Fi network. Wait a few seconds and try again.",
+      "invalid": "The controller did not accept this Wi-Fi name or password.",
+      "test_failed": "The controller could not join \"{{name}}\". Check the password, and that it is a 2.4 GHz network in range."
+    }
   }
 }

@@ -83,6 +83,9 @@ export type StartBlock =
   | { kind: 'tank_full' }
   | { kind: 'resting'; remainingSec: number };
 
+/** Faults that stay until someone resets them (the others clear by themselves). */
+const LATCHED_FAULTS: readonly Fault[] = ['MAX_RUN', 'NO_FLOW', 'POWER'];
+
 export type MotorAction =
   | { action: 'stop' }
   | { action: 'start' }
@@ -91,7 +94,7 @@ export type MotorAction =
 
 /**
  * What the big motor button should do, checked in the exact order of H4.
- * `motorOn` always gives Stop; a MAX_RUN fault gives Reset.
+ * `motorOn` always gives Stop; a latched fault (MAX_RUN, NO_FLOW, POWER) gives Reset.
  */
 export function motorAction(
   state: DeviceState | null,
@@ -102,7 +105,7 @@ export function motorAction(
   if (!state || isOffline(state, now)) return { action: 'blocked', block: { kind: 'offline' } };
   if (state.mode === 'STARTUP_DELAY') return { action: 'blocked', block: { kind: 'startup' } };
   if (state.mode === 'FAULT') {
-    if (state.fault === 'MAX_RUN') return { action: 'reset_fault' };
+    if (LATCHED_FAULTS.includes(state.fault)) return { action: 'reset_fault' };
     return { action: 'blocked', block: { kind: 'fault', fault: state.fault } };
   }
   if (!state.nodeOnline) return { action: 'blocked', block: { kind: 'node_offline' } };

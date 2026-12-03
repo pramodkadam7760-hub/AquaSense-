@@ -163,7 +163,8 @@ export default function HomeScreen() {
         : t(`band.${levelBand(level, startPct, stopPct)}`);
   const wifi = wifiBars(state?.wifiRssi ?? null);
   const sensorBars = loraBars(state?.nodeRssi ?? null);
-  const signalWord = (bars: number) => t(`signal.${['none', 'weak', 'good', 'good', 'strong'][bars]}`);
+  const signalWord = (bars: number) =>
+    t(`signal.${['none', 'weak', 'good', 'good', 'strong'][bars]}`);
 
   const tankA11y =
     level == null
@@ -248,58 +249,74 @@ export default function HomeScreen() {
 
           {/* tank panel — tap: ripple, then the Tank screen */}
           <GlassCard style={styles.panel} radius={30} padded={false} enter={0}>
-              <SkyScene width={panelW} height={PANEL_H} arc={homeArc(panelW)} radius={30} />
-              <FlatTank
-                level={level}
-                width={tankWidth}
-                stopPct={stopPct}
-                startPct={startPct}
-                pumping={motorOn}
-                muted={offline || level == null}
-                interactive
-                onPress={() => router.push('/tank')}
-                accessibilityLabel={tankA11y}
-                accessibilityHint={t('home.openTank')}
-              />
-              <StatChip
-                style={[styles.chip, styles.tl]}
-                label={t('home.level')}
-                dot={colors.water[0]}
-                value={level == null ? t('common.dash') : `${Math.round(level)}%`}
-              />
-              <StatChip
-                style={[styles.chip, styles.tr]}
-                label={t('home.pump')}
-                dot={colors.section.schedule}
-                value={
-                  <Text
-                    style={[
-                      typography.bodyStrong,
-                      { color: motorOn ? colors.section.schedule : colors.text },
-                    ]}
-                  >
-                    {motorOn ? t('band.filling') : t('common.off')}
-                  </Text>
-                }
-              />
-              <StatChip
-                style={[styles.chip, styles.bl]}
-                label={t('schedule.nextFillLabel')}
-                dot={colors.section.more}
-                value={next ? next.time : t('common.dash')}
-              />
-              <StatChip
-                style={[styles.chip, styles.br]}
-                label={t('home.wifi')}
-                dot={colors.section.history}
-                value={state ? signalWord(wifi) : t('common.dash')}
-              />
+            <SkyScene width={panelW} height={PANEL_H} arc={homeArc(panelW)} radius={30} />
+            <FlatTank
+              level={level}
+              width={tankWidth}
+              stopPct={stopPct}
+              startPct={startPct}
+              pumping={motorOn}
+              muted={offline || level == null}
+              interactive
+              onPress={() => router.push('/tank')}
+              accessibilityLabel={tankA11y}
+              accessibilityHint={t('home.openTank')}
+            />
+            <StatChip
+              style={[styles.chip, styles.tl]}
+              label={t('home.level')}
+              dot={colors.water[0]}
+              value={level == null ? t('common.dash') : `${Math.round(level)}%`}
+            />
+            <StatChip
+              style={[styles.chip, styles.tr]}
+              label={t('home.pump')}
+              dot={colors.section.schedule}
+              value={
+                <Text
+                  style={[
+                    typography.bodyStrong,
+                    { color: motorOn ? colors.section.schedule : colors.text },
+                  ]}
+                >
+                  {motorOn ? t('band.filling') : t('common.off')}
+                </Text>
+              }
+            />
+            <StatChip
+              style={[styles.chip, styles.bl]}
+              label={t('schedule.nextFillLabel')}
+              dot={colors.section.more}
+              value={next ? next.time : t('common.dash')}
+            />
+            <StatChip
+              style={[styles.chip, styles.br]}
+              label={t('home.wifi')}
+              dot={colors.section.history}
+              value={state ? signalWord(wifi) : t('common.dash')}
+            />
           </GlassCard>
 
           <NoInternetBanner />
           {offline && <OfflineBanner since={state?.updatedAt ?? null} />}
           {fault !== 'none' && (
             <FaultBanner fault={fault} maxRunMin={config?.maxRunMin ?? DEFAULT_CONFIG.maxRunMin} />
+          )}
+
+          {state?.setupDone === false && !offline && (
+            <GlassCard style={styles.setupCard} enter={1}>
+              <Text style={[typography.bodyStrong, { color: colors.text }]}>
+                {t('setup.finishTitle')}
+              </Text>
+              <Text style={[typography.caption, { color: colors.textMuted }]}>
+                {t('setup.finishBody')}
+              </Text>
+              <AppButton
+                icon="tune-vertical"
+                label={t('setup.start')}
+                onPress={() => router.push({ pathname: '/tank-setup', params: { deviceId } })}
+              />
+            </GlassCard>
           )}
 
           <MotorButton deviceId={deviceId} state={state} config={config} now={now} />
@@ -385,6 +402,7 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
+  setupCard: { gap: 10 },
   flex: { flex: 1 },
   flexShrink: { flexShrink: 1 },
   center: { justifyContent: 'center' },

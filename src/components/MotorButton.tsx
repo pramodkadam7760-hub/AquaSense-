@@ -50,7 +50,7 @@ export function MotorButton({
         cmd === 'motor_on' ? 'toastStarted' : cmd === 'motor_off' ? 'toastStopped' : 'toastReset';
       showToast(t(`home.${key}`), 'success');
     } else if (r.status === 'rejected') {
-      showToast(t('home.toastRejected', { reason: t(`reason.${r.reason ?? 'fault'}`) }), 'error');
+      showToast(t('home.toastRejected', { reason: t(`reason.${r.reason ?? 'unknown'}`) }), 'error');
     } else {
       showToast(t('home.toastTimeout'), 'error');
     }
