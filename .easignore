@@ -58,3 +58,6 @@ service-account*.json
 /reports/
 /research_notes/
 firmware/controller/cloud_config.h
+
+# Released controller firmware images (tools/release-firmware.mjs)
+/firmware-releases/

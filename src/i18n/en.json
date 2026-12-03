@@ -360,7 +360,8 @@
       "node_battery_low": "Tank sensor battery low ({{volts}} V) at {{time}}",
       "node_offline": "Tank sensor went offline at {{time}}",
       "node_online": "Tank sensor back online at {{time}}",
-      "device_boot": "Power restored at {{time}}"
+      "device_boot": "Power restored at {{time}}",
+      "firmware_updated": "Controller updated to firmware {{fw}} at {{time}}"
     },
     "today": "Today",
     "short": {
@@ -386,7 +387,8 @@
       "node_battery_low": "Sensor battery low",
       "node_offline": "Sensor offline",
       "node_online": "Sensor back online",
-      "device_boot": "Power restored"
+      "device_boot": "Power restored",
+      "firmware_updated": "Controller updated"
     },
     "thisWeek": "This week",
     "weekLine": "{{n}} fills · {{avg}} min avg",
@@ -532,7 +534,28 @@
     "support": "Support",
     "supportContact": "QuantumClk Technologies, Belagavi",
     "privacy": "Privacy policy",
-    "madeBy": "by QuantumClk Technologies"
+    "madeBy": "by QuantumClk Technologies",
+    "updateController": "Update controller to {{version}}",
+    "updateTitle": "Update the controller?",
+    "updateBody": "The controller downloads firmware {{version}} and restarts (about a minute). It only installs while the pump is off. Your settings stay as they are.",
+    "updateConfirm": "Update",
+    "updateUpToDate": "Up to date",
+    "ota": {
+      "downloading": "Downloading… {{progress}} %",
+      "installing": "Installing…",
+      "restarting": "Restarting with {{version}}…",
+      "up_to_date": "Already the newest version",
+      "failed": "Update stopped: {{reason}}"
+    },
+    "otaErr": {
+      "pump_running": "the pump started. Try again when it is off.",
+      "download": "the download failed. Check the controller's Wi-Fi.",
+      "install": "it could not be installed.",
+      "verify": "the file was damaged. Try again.",
+      "rolled_back": "the new version did not work, so the controller went back to the previous one."
+    },
+    "updateStarted": "The controller is updating. Keep the pump off for a minute.",
+    "updateTimeout": "The controller did not answer. Check that it is online."
   },
   "debug": {
     "title": "Simulator debug",

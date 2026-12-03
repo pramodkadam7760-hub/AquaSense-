@@ -4,7 +4,7 @@ Two boards talk over LoRa (433 MHz) using protocol **AQ1**:
 
 | Board | Folder | Version | Job |
 |---|---|---|---|
-| Motor Controller | `controller/controller.ino` | 1.4.0 | Next to the pump. Converts distance to level %, switches the relay, applies all protections. |
+| Motor Controller | `controller/controller.ino` | 1.5.4 | Next to the pump. Converts distance to level %, switches the relay, applies all protections. |
 | Tank Node | `tank-node/tank-node.ino` | 1.1.1 | On the tank lid. Measures the distance, sends it, sleeps. |
 
 Build with Arduino IDE / `arduino-cli`. Board: **ESP32 Dev Module** (classic ESP32 / ESP32-WROOM, core `esp32:esp32` 3.x). Libraries: **LoRa** by Sandeep Mistry, **ArduinoJson** 7 (controller).
@@ -224,7 +224,26 @@ Once provisioned and on home Wi-Fi, the controller signs in as `device_<ID>` and
 All network work runs on the ESP32's second core, so pump control and safety never wait for Wi-Fi or
 Firebase. Without internet the tank keeps working; events made offline are sent later (up to 24).
 
-Still to come: fill schedules and pause windows (Stage B), and OTA updates.
+### Firmware updates over the air (controller 1.5.0+)
+
+```bash
+# bump FW_VERSION in controller/controller.ino, then:
+node tools/release-firmware.mjs dev            # or prod; add --auto to let controllers update themselves
+```
+
+The tool builds the firmware, uploads `controller-<version>.bin` to Firebase Hosting
+(`https://<project>.web.app/firmware/`), checks it is served unchanged and writes the release note
+`/firmware/controller` {version, url, size, md5, auto}. No app or controller can write that note.
+Owners then see **More → About → Update controller to x.y.z** (owner only).
+
+On the controller (`ota_update.h`): it downloads only while the pump is off (it stops if the pump starts),
+accepts only the exact size and MD5 from the note over a verified HTTPS connection, installs into the
+spare slot and restarts when the pump is off. The new version is **on probation**: it is kept only after
+it is online and has run 60 s; otherwise it restarts after 10 minutes and the ESP32 bootloader goes back
+to the previous version. Settings, calibration, Wi-Fi and the login are kept. History shows
+"Controller updated". Bench-tested 2026-12-03: 1.5.0 → 1.5.3 → 1.5.4 over the air.
+
+Still to come: fill schedules and pause windows (Stage B).
 
 ---
 

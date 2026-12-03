@@ -42,6 +42,8 @@ export interface DeviceState {
   fw: string;
   /** False until the tank has been set up (in the app or on the controller's setup page). */
   setupDone: boolean;
+  /** Controller firmware update in progress or just finished (firmware 1.5.0+). */
+  ota?: OtaState;
   updatedAt: number; // controller writes on every change and every 60 s
 }
 
@@ -72,7 +74,25 @@ export interface Schedule {
 export type ScheduleInput = Omit<Schedule, 'id' | 'updatedAt'>;
 
 /** `factory_reset`: tank setup back to defaults (owner only); the tank must be set up again. */
-export type CommandName = 'motor_on' | 'motor_off' | 'reset_fault' | 'activate' | 'factory_reset';
+export type CommandName =
+  'motor_on' | 'motor_off' | 'reset_fault' | 'activate' | 'factory_reset' | 'update_firmware';
+
+export type OtaStatus = 'downloading' | 'installing' | 'restarting' | 'failed' | 'up_to_date';
+export type OtaError = 'pump_running' | 'download' | 'install' | 'verify' | 'rolled_back';
+export interface OtaState {
+  status: OtaStatus;
+  progress?: number; // 0..100 while downloading
+  target?: string; // version being installed
+  error?: OtaError;
+}
+
+/** `/firmware/controller`: the newest controller firmware (tools/release-firmware.mjs). */
+export interface FirmwareRelease {
+  version: string;
+  size: number;
+  auto: boolean;
+  releasedAt: number;
+}
 
 /** First-time tank setup done in the app; sent with the `activate` command. */
 export interface TankSetup {
@@ -124,7 +144,8 @@ export type EventType =
   | 'node_battery_low'
   | 'node_offline'
   | 'node_online'
-  | 'device_boot';
+  | 'device_boot'
+  | 'firmware_updated';
 export interface DeviceEvent {
   id: string;
   type: EventType;
@@ -137,6 +158,7 @@ export interface DeviceEvent {
   scheduleId?: string; // schedule_skipped / motor_on by schedule
   skipReason?: RejectReason; // schedule_skipped
   battMv?: number; // node_battery_low
+  fw?: string; // firmware_updated (new version)
 }
 
 export interface NotificationPrefs {

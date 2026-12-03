@@ -60,3 +60,9 @@ service-account*.json
 
 # Controller Firebase settings (from firebase/*/google-services.json)
 firmware/controller/cloud_config.h
+
+# Released controller firmware images (tools/release-firmware.mjs)
+/firmware-releases/
+
+# Firebase CLI deploy cache
+.firebase/

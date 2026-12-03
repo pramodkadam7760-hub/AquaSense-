@@ -33,6 +33,7 @@ import type {
   DeviceInfo,
   DeviceState,
   DeviceSummary,
+  FirmwareRelease,
   Schedule,
   ScheduleInput,
   TankSetup,
@@ -44,6 +45,7 @@ import {
   commandOutcome,
   parseConfig,
   parseConfigForEdit,
+  parseFirmwareRelease,
   parseDeviceIds,
   parseEvents,
   parseInfo,
@@ -276,6 +278,14 @@ export class FirebaseDeviceService implements DeviceService {
       q,
       (s) => cb(parseEvents(s.val())),
       () => cb([]),
+    );
+  }
+
+  subscribeFirmwareRelease(cb: (release: FirmwareRelease | null) => void): Unsubscribe {
+    return onValue(
+      ref(firebase.db, 'firmware/controller'),
+      (s) => cb(parseFirmwareRelease(s.val())),
+      () => cb(null),
     );
   }
 

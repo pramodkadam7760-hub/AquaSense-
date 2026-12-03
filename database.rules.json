@@ -25,12 +25,24 @@
         "notificationPrefs": {
           ".write": "auth != null && auth.uid === $uid",
           ".validate": "newData.hasChildren(['tankFull', 'motorStarted', 'faults', 'batteryLow', 'deviceOffline'])",
-          "tankFull": { ".validate": "newData.isBoolean()" },
-          "motorStarted": { ".validate": "newData.isBoolean()" },
-          "faults": { ".validate": "newData.isBoolean()" },
-          "batteryLow": { ".validate": "newData.isBoolean()" },
-          "deviceOffline": { ".validate": "newData.isBoolean()" },
-          "$other": { ".validate": false }
+          "tankFull": {
+            ".validate": "newData.isBoolean()"
+          },
+          "motorStarted": {
+            ".validate": "newData.isBoolean()"
+          },
+          "faults": {
+            ".validate": "newData.isBoolean()"
+          },
+          "batteryLow": {
+            ".validate": "newData.isBoolean()"
+          },
+          "deviceOffline": {
+            ".validate": "newData.isBoolean()"
+          },
+          "$other": {
+            ".validate": false
+          }
         },
         "notificationLocale": {
           ".write": "auth != null && auth.uid === $uid",
@@ -161,7 +173,7 @@
           "$commandId": {
             ".write": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid && !data.exists() && newData.child('status').val() === 'pending' && newData.child('by').val() === auth.uid && newData.child('at').val() === now) || (auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid && data.exists() && !newData.exists() && data.child('status').val() === 'pending' && data.child('by').val() === auth.uid) || (auth != null && auth.uid === 'device_' + $deviceId)",
             "cmd": {
-              ".validate": "newData.val() === 'motor_on' || newData.val() === 'motor_off' || newData.val() === 'reset_fault' || newData.val() === 'activate' || newData.val() === 'factory_reset'"
+              ".validate": "newData.val() === 'motor_on' || newData.val() === 'motor_off' || newData.val() === 'reset_fault' || newData.val() === 'activate' || newData.val() === 'factory_reset' || newData.val() === 'update_firmware'"
             }
           }
         },
@@ -183,6 +195,10 @@
     },
     "claimCodes": {
       ".read": false,
+      ".write": false
+    },
+    "firmware": {
+      ".read": "auth != null",
       ".write": false
     }
   }

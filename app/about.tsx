@@ -6,20 +6,26 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, Linking, StyleSheet, Text, View } from 'react-native';
 
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Screen, SubHeader } from '@/components/Screen';
 import { GlassCard } from '@/components/liquid/GlassCard';
 import { Logo, Wordmark } from '@/components/Logo';
 import { Row } from '@/components/ui';
+import { useCommand } from '@/hooks/useCommand';
 import { useSelectedDevice } from '@/hooks/useDevices';
+import { useDeviceState } from '@/hooks/useDeviceState';
+import { useFirmwareRelease } from '@/hooks/useFirmwareRelease';
 import { PRIVACY_POLICY_URL, SUPPORT_PHONE } from '@/lib/appInfo';
 import { formatDateTimeIst } from '@/lib/time';
+import { updateAvailable } from '@/lib/version';
 import { USE_MOCK } from '@/services';
+import { showToast } from '@/store/toastStore';
 import { useTheme } from '@/theme';
 
 export default function AboutScreen() {
   const { t, i18n } = useTranslation();
   const { colors, typography } = useTheme();
-  const { info } = useSelectedDevice();
+  const { deviceId, info } = useSelectedDevice();
   const version = Constants.expoConfig?.version ?? '0.0.0';
   // Over-the-air updates keep the version number; this shows which update is running.
   const update =
@@ -52,6 +58,31 @@ export default function AboutScreen() {
       setStatus('failed');
     }
   };
+  // Controller firmware over the air (firmware/controller/ota_update.h): only the tank's owner sees
+  // this tank, and the controller installs only the published file, only with the pump off.
+  const { state } = useDeviceState(deviceId);
+  const release = useFirmwareRelease();
+  const { send, pending } = useCommand(deviceId);
+  const [confirmFw, setConfirmFw] = useState(false);
+  const fw = state?.fw || info?.fw || null;
+  const ota = state?.ota;
+  const otaBusy =
+    ota?.status === 'downloading' || ota?.status === 'installing' || ota?.status === 'restarting';
+  const canUpdate = !USE_MOCK && !!deviceId && !!release && updateAvailable(fw, release.version);
+  const otaText = !ota
+    ? undefined
+    : ota.status === 'failed'
+      ? t('about.ota.failed', { reason: t(`about.otaErr.${ota.error ?? 'install'}`) })
+      : t(`about.ota.${ota.status}`, { progress: ota.progress ?? 0, version: ota.target ?? '' });
+  const updateController = async () => {
+    setConfirmFw(false);
+    const r = await send('update_firmware');
+    if (r.status === 'done') showToast(t('about.updateStarted'), 'info');
+    else if (r.status === 'timeout') showToast(t('about.updateTimeout'), 'error');
+    else
+      showToast(t('home.toastRejected', { reason: t(`reason.${r.reason ?? 'unknown'}`) }), 'error');
+  };
+
   const statusText: Record<UpdateStatus, string | undefined> = {
     idle: undefined,
     checking: t('about.updChecking'),
@@ -86,7 +117,28 @@ export default function AboutScreen() {
           onPress={() => void checkForUpdate()}
           a11yLabel={t('about.checkUpdates')}
         />
-        <Row icon="chip" label={t('about.controllerFw')} value={info?.fw ?? t('common.dash')} />
+        <Row icon="chip" label={t('about.controllerFw')} value={fw ?? t('common.dash')} />
+        {otaBusy ? (
+          <Row
+            icon="progress-download"
+            label={otaText ?? ''}
+            right={<ActivityIndicator color={colors.primary} />}
+          />
+        ) : canUpdate && release ? (
+          <Row
+            icon="arrow-up-circle-outline"
+            label={t('about.updateController', { version: release.version })}
+            value={ota?.status === 'failed' ? otaText : undefined}
+            right={
+              pending === 'update_firmware' ? (
+                <ActivityIndicator color={colors.primary} />
+              ) : undefined
+            }
+            onPress={() => pending == null && setConfirmFw(true)}
+          />
+        ) : ota?.status === 'failed' && ota.error === 'rolled_back' ? (
+          <Row icon="alert-circle-outline" label={otaText ?? ''} />
+        ) : null}
         <Row
           icon="phone-outline"
           label={t('about.support')}
@@ -104,6 +156,15 @@ export default function AboutScreen() {
       <Text style={[typography.caption, styles.footer, { color: colors.textMuted }]}>
         {t('about.madeBy')}
       </Text>
+
+      <ConfirmSheet
+        visible={confirmFw}
+        title={t('about.updateTitle')}
+        message={t('about.updateBody', { version: release?.version ?? '' })}
+        confirmLabel={t('about.updateConfirm')}
+        onCancel={() => setConfirmFw(false)}
+        onConfirm={() => void updateController()}
+      />
     </Screen>
   );
 }

@@ -104,10 +104,7 @@ describe('claiming', () => {
     assert.equal(info.val, null);
   });
   it('rejects setting ownerUid without the code in the same update', async () => {
-    assert.equal(
-      (await update('bob', { [`devices/${DEV}/info/ownerUid`]: 'bob' })).ok,
-      false,
-    );
+    assert.equal((await update('bob', { [`devices/${DEV}/info/ownerUid`]: 'bob' })).ok, false);
   });
   it('rejects linking a tank you do not own', async () => {
     assert.equal((await set('bob', `users/bob/devices/${DEV}`, true)).ok, false);
@@ -141,7 +138,10 @@ describe('claiming', () => {
       updatedBy: 'bob',
     };
     assert.ok((await set('bob', `devices/${DEV}/config`, cfg)).ok);
-    assert.equal((await set('carol', `devices/${DEV}/config`, { ...cfg, updatedBy: 'carol' })).ok, false);
+    assert.equal(
+      (await set('carol', `devices/${DEV}/config`, { ...cfg, updatedBy: 'carol' })).ok,
+      false,
+    );
   });
   it('the controller can still write state and events', async () => {
     const dev = `device_${DEV}`;
@@ -237,7 +237,9 @@ describe('controller account', () => {
   });
   it('writes its own state, events and firmware version', async () => {
     assert.ok((await set(CTRL, `devices/${DEV}/state`, { motorOn: false, updatedAt: TS })).ok);
-    assert.ok((await call('POST', CTRL, `devices/${DEV}/events`, { type: 'device_boot', at: TS })).ok);
+    assert.ok(
+      (await call('POST', CTRL, `devices/${DEV}/events`, { type: 'device_boot', at: TS })).ok,
+    );
     assert.ok((await set(CTRL, `devices/${DEV}/info/fw`, '1.3.0')).ok);
   });
   it('reads its own config, schedules and commands', async () => {
@@ -276,11 +278,25 @@ describe('controller account', () => {
       by: 'carol',
       at: TS,
       status: 'pending',
-      settings: { emptyCm: 160, fullCm: 30, fillMin: 20, startPct: 30, stopPct: 95, autoRefill: true },
+      settings: {
+        emptyCm: 160,
+        fullCm: 30,
+        fillMin: 20,
+        startPct: 30,
+        stopPct: 95,
+        autoRefill: true,
+      },
     });
     assert.ok(sent.ok, JSON.stringify(sent.val));
     assert.equal(
-      (await call('POST', 'carol', `devices/${DEV}/commands`, { cmd: 'open_valve', by: 'carol', at: TS, status: 'pending' })).ok,
+      (
+        await call('POST', 'carol', `devices/${DEV}/commands`, {
+          cmd: 'open_valve',
+          by: 'carol',
+          at: TS,
+          status: 'pending',
+        })
+      ).ok,
       false,
     );
   });
@@ -303,5 +319,35 @@ describe('controller account', () => {
   it('users cannot write controller-only data', async () => {
     assert.equal((await set('carol', `devices/${DEV}/state`, { updatedAt: TS })).ok, false);
     assert.equal((await set('carol', `devices/${DEV}/info/fw`, '9.9.9')).ok, false);
+  });
+});
+
+describe('firmware release note', () => {
+  const note = {
+    version: '1.5.1',
+    url: 'https://x.web.app/firmware/controller-1.5.1.bin',
+    size: 1,
+    md5: 'a'.repeat(32),
+  };
+  it('admins publish it; signed-in users and controllers can read it', async () => {
+    assert.ok((await set('owner', 'firmware/controller', note)).ok);
+    assert.equal((await get('carol', 'firmware/controller')).val.version, '1.5.1');
+    assert.ok((await get(`device_${DEV}`, 'firmware/controller')).ok);
+    assert.equal((await get(null, 'firmware/controller')).ok, false);
+  });
+  it('no app user or controller can change it', async () => {
+    assert.equal(
+      (await set('carol', 'firmware/controller/url', 'https://evil.example/x.bin')).ok,
+      false,
+    );
+    assert.equal((await set(`device_${DEV}`, 'firmware/controller', note)).ok, false);
+  });
+  it('only the owner can ask the controller to update', async () => {
+    const cmd = { cmd: 'update_firmware', by: 'carol', at: TS, status: 'pending' };
+    assert.ok((await call('POST', 'carol', `devices/${DEV}/commands`, cmd)).ok);
+    assert.equal(
+      (await call('POST', 'bob', `devices/${DEV}/commands`, { ...cmd, by: 'bob' })).ok,
+      false,
+    );
   });
 });

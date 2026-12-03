@@ -360,7 +360,8 @@
       "node_battery_low": "{{time}} पर टंकी के सेंसर की बैटरी कम थी ({{volts}} V)",
       "node_offline": "टंकी का सेंसर {{time}} पर ऑफ़लाइन हुआ",
       "node_online": "टंकी का सेंसर {{time}} पर फिर ऑनलाइन हुआ",
-      "device_boot": "{{time}} पर बिजली वापस आई"
+      "device_boot": "{{time}} पर बिजली वापस आई",
+      "firmware_updated": "{{time}} पर कंट्रोलर फ़र्मवेयर {{fw}} पर अपडेट हुआ"
     },
     "today": "आज",
     "short": {
@@ -386,7 +387,8 @@
       "node_battery_low": "सेंसर की बैटरी कम है",
       "node_offline": "सेंसर ऑफ़लाइन",
       "node_online": "सेंसर फिर ऑनलाइन है",
-      "device_boot": "बिजली वापस आई"
+      "device_boot": "बिजली वापस आई",
+      "firmware_updated": "कंट्रोलर अपडेट हुआ"
     },
     "thisWeek": "इस हफ़्ते",
     "weekLine": "{{n}} बार भरी · औसत {{avg}} मिनट",
@@ -532,7 +534,28 @@
     "support": "सहायता",
     "supportContact": "QuantumClk Technologies, बेलगावी",
     "privacy": "गोपनीयता नीति",
-    "madeBy": "QuantumClk Technologies द्वारा"
+    "madeBy": "QuantumClk Technologies द्वारा",
+    "updateController": "कंट्रोलर को {{version}} पर अपडेट करें",
+    "updateTitle": "कंट्रोलर अपडेट करें?",
+    "updateBody": "कंट्रोलर फ़र्मवेयर {{version}} डाउनलोड करके फिर से चालू होगा (लगभग एक मिनट)। यह सिर्फ़ पंप बंद होने पर इंस्टॉल होता है। आपकी सेटिंग्स वैसी ही रहेंगी।",
+    "updateConfirm": "अपडेट करें",
+    "updateUpToDate": "नवीनतम",
+    "ota": {
+      "downloading": "डाउनलोड हो रहा है… {{progress}} %",
+      "installing": "इंस्टॉल हो रहा है…",
+      "restarting": "{{version}} के साथ फिर से चालू हो रहा है…",
+      "up_to_date": "पहले से नवीनतम संस्करण",
+      "failed": "अपडेट रुका: {{reason}}"
+    },
+    "otaErr": {
+      "pump_running": "पंप चालू हो गया। पंप बंद होने पर फिर कोशिश करें।",
+      "download": "डाउनलोड नहीं हो सका। कंट्रोलर का वाई-फ़ाई जाँचें।",
+      "install": "इंस्टॉल नहीं हो सका।",
+      "verify": "फ़ाइल खराब थी। फिर कोशिश करें।",
+      "rolled_back": "नया संस्करण ठीक नहीं चला, इसलिए कंट्रोलर पिछले संस्करण पर लौट गया।"
+    },
+    "updateStarted": "कंट्रोलर अपडेट हो रहा है। एक मिनट पंप बंद रखें।",
+    "updateTimeout": "कंट्रोलर ने जवाब नहीं दिया। देखें कि वह ऑनलाइन है।"
   },
   "debug": {
     "title": "सिम्युलेटर डीबग",

@@ -41,7 +41,7 @@ extern const uint8_t x509_crt_bundle_end[]   asm("_binary_x509_crt_bundle_end");
 // ---------------------------------------------------------------------------
 //  Data swapped between the two cores
 // ---------------------------------------------------------------------------
-enum class CloudCmd : uint8_t { MOTOR_ON, MOTOR_OFF, RESET_FAULT, ACTIVATE, FACTORY_RESET };
+enum class CloudCmd : uint8_t { MOTOR_ON, MOTOR_OFF, RESET_FAULT, ACTIVATE, FACTORY_RESET, UPDATE_FIRMWARE };
 // `activate` = first-time tank setup done in the app (spec TankSetup), checked by commissionTank()
 struct CloudSetup { float emptyCm, fullCm, fillMin; int startPct, stopPct; bool autoRefill; };
 struct CloudCommand { char id[32]; CloudCmd cmd; CloudSetup setup; };
@@ -65,6 +65,7 @@ struct CloudEvent {
   uint32_t    ranSec;        // motor_off
   const char* fault;         // fault_raised / fault_cleared
   uint16_t    battMv;        // node_battery_low
+  const char* fw;            // firmware_updated (new version)
 };
 
 // Everything the app's `state` needs (spec DeviceState)
@@ -95,6 +96,17 @@ static volatile bool  cloudPublishWanted = false;    // core 1 -> core 0: send l
 static volatile bool  cloudDirty = false;            // local settings changed, not yet sent
 static volatile bool  cloudDirtySent = false;        // core 0 -> core 1: clear the flash flag
 static const char* volatile cloudStatusText = "not provisioned";
+static volatile bool  cloudEverConnected = false;    // reached Firebase since boot (OTA keeps the update)
+
+// Firmware update state (ota_update.h). Written by core 0, shown in the app through `state.ota`.
+static const char* volatile otaStatus = nullptr;     // downloading|installing|restarting|failed|up_to_date
+static const char* volatile otaError = nullptr;      // pump_running|download|install|verify|rolled_back
+static volatile int   otaProgress = -1;
+static char           otaTarget[16] = "";
+static char           otaLatest[16] = "";            // newest published version (cloudLock)
+static volatile bool  otaRequested = false;          // the owner tapped "Update controller"
+static volatile bool  otaCheckNow = false;           // core 1 -> core 0: check the release note now
+static volatile bool  otaRestartWanted = false;      // installed: core 1 restarts when the pump is off
 static volatile bool  cloudSignInProblem = false;   // status text already says what is wrong
 
 static char cloudDeviceId[11] = "";                  // "AQS-0A1B2C"
@@ -231,6 +243,14 @@ static void runCloudCommand(const CloudCommand& c, CloudAnswer& a) {
       else a.reason = "no_fault";
       LOG("[CLOUD] App: reset -> %s", a.done ? "done" : "no fault");
       break;
+    case CloudCmd::UPDATE_FIRMWARE:
+      // Installs only with the pump off; the network core checks the release and downloads it
+      if (relayOn) { a.reason = "already_running"; break; }
+      otaRequested = true;
+      otaCheckNow = true;
+      a.done = true;
+      LOG("[CLOUD] App: update firmware -> checking for a new version");
+      break;
     case CloudCmd::FACTORY_RESET:
       if (wiz != WZ_OFF) { a.reason = "startup_delay"; break; }   // Serial setup running
       factoryReset("app");
@@ -277,9 +297,12 @@ static void applyAppSettings(const CloudSettings& s) {
   addEvent("Settings changed in the app");
 }
 
+static void otaService(bool cloudOk);   // ota_update.h
+
 // Every loop on core 1. Cheap: a struct copy every 200 ms and two non-blocking queue reads.
 void cloudService() {
   if (!cloudCommands) return;
+  otaService(cloudEverConnected);
   static unsigned long lastSnapMs = 0;
   unsigned long now = millis();
   if (!cloudReady || now - lastSnapMs >= 200) {
@@ -435,6 +458,13 @@ static bool cloudSignIn() {
 static CloudSnapshot cloudSent = {};
 static uint32_t cloudStateAtMs = 0;
 static bool     cloudStateSent = false, cloudStateAgain = false;
+static int      cloudOtaKeySent = -1;
+// Changes when the update status, its error or its progress (10 % steps) changes
+static int cloudOtaKey() {
+  const char* st = otaStatus;
+  if (!st) return -1;
+  return st[0] * 100 + (otaProgress < 0 ? 0 : otaProgress / 10) + (otaError ? 50 : 0);
+}
 
 static int cloudLevelKey(float pct) { return isnan(pct) ? -1 : (int)lroundf(pct); }
 static bool cloudStateChanged(const CloudSnapshot& a, const CloudSnapshot& b) {
@@ -466,6 +496,15 @@ static bool cloudWriteState(const CloudSnapshot& s) {
   doc["wifiRssi"] = WiFi.RSSI();
   doc["fw"] = FW_VERSION;
   doc["setupDone"] = s.setupDone;
+  if (otaStatus) {
+    JsonObject o = doc["ota"].to<JsonObject>();
+    o["status"] = (const char*)otaStatus;
+    if (otaProgress >= 0) o["progress"] = (int)otaProgress;
+    if (otaTarget[0]) o["target"] = otaTarget;
+    if (otaError) o["error"] = (const char*)otaError;
+  } else {
+    doc["ota"] = nullptr;
+  }
   doc["updatedAt"][".sv"] = "timestamp";
   String body, resp;
   serializeJson(doc, body);
@@ -484,6 +523,7 @@ static bool cloudWriteState(const CloudSnapshot& s) {
     if (first && (s.motorOn || s.restLeftMs >= 0)) cloudStateAgain = true;
   }
   cloudSent = s;
+  cloudOtaKeySent = cloudOtaKey();
   cloudStateSent = true;
   cloudStateAtMs = millis();
   return true;
@@ -497,6 +537,7 @@ static bool cloudServiceState() {
   portEXIT_CRITICAL(&cloudLock);
   uint32_t since = millis() - cloudStateAtMs;
   bool due = !cloudStateSent || since >= CLOUD_STATE_HEARTBEAT_MS ||
+             cloudOtaKey() != cloudOtaKeySent ||
              ((cloudStateChanged(s, cloudSent) || cloudStateAgain) && since >= CLOUD_STATE_MIN_GAP_MS);
   if (!due) return true;
   cloudStateAgain = false;
@@ -515,6 +556,7 @@ static bool cloudServiceEvents() {
     if (e.stopReason) { doc["stopReason"] = e.stopReason; doc["ranSec"] = e.ranSec; }
     if (e.fault) doc["fault"] = e.fault;
     if (e.battMv) doc["battMv"] = e.battMv;
+    if (e.fw) doc["fw"] = e.fw;
     String body;
     serializeJson(doc, body);
     int code = cloudDb("POST", "/events", body);
@@ -734,6 +776,7 @@ static bool cloudExamine(const char* id, JsonVariantConst cmd, bool tidy) {
   else if (!strcmp(name, "motor_off"))   c.cmd = CloudCmd::MOTOR_OFF;
   else if (!strcmp(name, "reset_fault")) c.cmd = CloudCmd::RESET_FAULT;
   else if (!strcmp(name, "factory_reset")) c.cmd = CloudCmd::FACTORY_RESET;
+  else if (!strcmp(name, "update_firmware")) c.cmd = CloudCmd::UPDATE_FIRMWARE;
   else if (!strcmp(name, "activate")) {
     JsonVariantConst t = cmd["settings"];
     if (!t.is<JsonObjectConst>()) return cloudAnswer(id, "rejected", "invalid_settings");
@@ -817,6 +860,8 @@ static bool cloudServiceStream() {
   return true;
 }
 
+#include "ota_update.h"
+
 // ---- the task -----------------------------------------------------------------------------
 static bool cloudStep() {
   if (!cloudHaveToken || millis() - cloudTokenAtMs >= CLOUD_TOKEN_RENEW_MS) {
@@ -842,7 +887,8 @@ static bool cloudStep() {
   if (!cloudServiceEvents()) return false;
   if (!cloudServiceSettings()) return false;
   if (!cloudServiceAnswers()) return false;
-  return cloudServiceStream();
+  if (!cloudServiceStream()) return false;
+  return otaServiceCloud();
 }
 
 static void cloudTask(void*) {
@@ -864,6 +910,7 @@ static void cloudTask(void*) {
     if (cloudStep()) {
       if (!wasConnected) LOG("[CLOUD] Connected to Firebase (free memory %u bytes)", (unsigned)ESP.getFreeHeap());
       wasConnected = true;
+      cloudEverConnected = true;
       backoff = CLOUD_RETRY_MIN_MS;
     } else {
       cloudStreamClose();
@@ -884,6 +931,7 @@ void cloudBegin() {
   cloudAnswers     = xQueueCreate(8, sizeof(CloudAnswer));
   cloudAppSettings = xQueueCreate(1, sizeof(CloudSettings));
   cloudDirty = prefs.getUChar("cfgDirty", 0) == 1;
+  otaBoot();                     // new firmware: verify it; last update rolled back: tell the app
 
   struct { char id[11]; char key[17]; } label = {};
   CloudCredentials creds = {};

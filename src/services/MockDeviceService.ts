@@ -19,6 +19,7 @@ import type {
   DeviceInfo,
   DeviceState,
   DeviceSummary,
+  FirmwareRelease,
   Fault,
   Schedule,
   ScheduleInput,
@@ -428,6 +429,12 @@ export class MockDeviceService implements DeviceService, MockDebugApi {
     );
     this.flush(w);
     this.persist();
+  }
+
+  /** The simulator has no firmware releases. */
+  subscribeFirmwareRelease(cb: (release: FirmwareRelease | null) => void): Unsubscribe {
+    cb(null);
+    return () => undefined;
   }
 
   /** The simulator is always "connected". */

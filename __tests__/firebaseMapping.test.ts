@@ -6,6 +6,7 @@ import {
   parseConfig,
   parseConfigForEdit,
   parseDeviceIds,
+  parseFirmwareRelease,
   parseEvents,
   parseInfo,
   parsePublic,
@@ -183,5 +184,28 @@ describe('parseConfigForEdit', () => {
     const { fullCm: _fullCm, ...noFull } = full;
     expect(parseConfigForEdit(noFull)).toBeNull();
     expect(parseConfigForEdit({ ...full, emptyCm: 'x' })).toBeNull();
+  });
+});
+
+describe('controller firmware updates', () => {
+  it('reads the update progress from the state', () => {
+    const s = parseState({
+      updatedAt: 1,
+      ota: { status: 'downloading', progress: 40, target: '1.5.1' },
+    });
+    expect(s?.ota).toEqual({ status: 'downloading', progress: 40, target: '1.5.1' });
+    expect(parseState({ updatedAt: 1, ota: { status: 'weird' } })?.ota).toBeUndefined();
+    expect(parseState({ updatedAt: 1 })?.ota).toBeUndefined();
+  });
+  it('reads the release note and ignores broken ones', () => {
+    expect(
+      parseFirmwareRelease({ version: '1.5.1', size: 1234, auto: false, releasedAt: 5, url: 'x' }),
+    ).toEqual({ version: '1.5.1', size: 1234, auto: false, releasedAt: 5 });
+    expect(parseFirmwareRelease({ version: 'latest', size: 1 })).toBeNull();
+    expect(parseFirmwareRelease(null)).toBeNull();
+  });
+  it('keeps the new version on a firmware_updated event', () => {
+    const [e] = parseEvents({ a: { type: 'firmware_updated', at: 2, fw: '1.5.1' } });
+    expect(e).toMatchObject({ type: 'firmware_updated', fw: '1.5.1' });
   });
 });

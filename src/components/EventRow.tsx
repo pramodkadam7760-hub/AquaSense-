@@ -42,6 +42,8 @@ export function eventText(t: TFunction, e: DeviceEvent): string {
         time,
         volts: ((e.battMv ?? 0) / 1000).toFixed(2),
       });
+    case 'firmware_updated':
+      return t('history.event.firmware_updated', { time, fw: e.fw ?? '' });
     default:
       return t(`history.event.${e.type}`, { time });
   }
@@ -84,6 +86,8 @@ function eventIcon(e: DeviceEvent, c: Palette): { icon: IconName; bg: string } {
       return { icon: 'access-point', bg: c.success };
     case 'device_boot':
       return { icon: 'power', bg: c.primary };
+    case 'firmware_updated':
+      return { icon: 'update', bg: c.primary };
   }
 }
 

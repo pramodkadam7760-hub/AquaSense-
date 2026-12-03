@@ -8,6 +8,7 @@ import type {
   DeviceInfo,
   DeviceState,
   DeviceSummary,
+  FirmwareRelease,
   Schedule,
   ScheduleInput,
   TankSetup,
@@ -42,6 +43,9 @@ export interface DeviceService {
   sendCommand(deviceId: string, cmd: CommandName): Promise<CommandResult>; // waits for controller
   /** First-time tank setup: the controller checks it, saves it and only then allows the pump. */
   activateSetup(deviceId: string, setup: TankSetup): Promise<CommandResult>;
+
+  /** The newest controller firmware published for over-the-air updates (null = none). */
+  subscribeFirmwareRelease(cb: (release: FirmwareRelease | null) => void): Unsubscribe;
 
   /** Whether this phone is connected to the backend (false = showing cached data). */
   subscribeConnection(cb: (online: boolean) => void): Unsubscribe;

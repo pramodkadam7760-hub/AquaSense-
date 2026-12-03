@@ -13,6 +13,7 @@ import type {
   DeviceState,
   EventType,
   Fault,
+  FirmwareRelease,
   RejectReason,
   Schedule,
   StopReason,
@@ -70,6 +71,7 @@ const EVENT_TYPES = [
   'node_offline',
   'node_online',
   'device_boot',
+  'firmware_updated',
 ] as const satisfies readonly EventType[];
 
 const infoSchema = z.object({
@@ -99,6 +101,18 @@ const stateSchema = z.object({
   fw: str.catch(''),
   // Controllers before 1.3.0 never report it, and they are always set up on the controller.
   setupDone: z.boolean().catch(true),
+  ota: z
+    .object({
+      status: z.enum(['downloading', 'installing', 'restarting', 'failed', 'up_to_date']),
+      progress: num.optional().catch(undefined),
+      target: str.optional().catch(undefined),
+      error: z
+        .enum(['pump_running', 'download', 'install', 'verify', 'rolled_back'])
+        .optional()
+        .catch(undefined),
+    })
+    .optional()
+    .catch(undefined),
   updatedAt: num,
 });
 
@@ -125,6 +139,7 @@ const eventSchema = z.object({
   scheduleId: str.optional().catch(undefined),
   skipReason: z.enum(REJECTS).optional().catch(undefined),
   battMv: num.optional().catch(undefined),
+  fw: str.optional().catch(undefined),
 });
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -194,6 +209,19 @@ export function parseEvents(v: unknown): DeviceEvent[] {
     if (r.success) out.push(compact({ ...r.data, id }) as DeviceEvent);
   }
   return out.sort((a, b) => b.at - a.at);
+}
+
+const releaseSchema = z.object({
+  version: z.string().regex(/^\d+\.\d+\.\d+$/),
+  size: num,
+  auto: z.boolean().catch(false),
+  releasedAt: num.catch(0),
+});
+
+/** `/firmware/controller` → the newest controller firmware, or null. */
+export function parseFirmwareRelease(v: unknown): FirmwareRelease | null {
+  const r = releaseSchema.safeParse(v);
+  return r.success ? r.data : null;
 }
 
 /** `/users/{uid}/devices` map → device ids. */
