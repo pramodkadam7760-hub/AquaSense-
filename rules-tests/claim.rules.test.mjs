@@ -351,3 +351,31 @@ describe('firmware release note', () => {
     );
   });
 });
+
+describe('controller sends its owner\'s alerts', () => {
+  const CTRL = `device_${DEV}`;
+  before(async () => {
+    const r = await set('owner', 'users/carol', {
+      devices: { [DEV]: true },
+      pushTokens: { t1: { token: 'ExponentPushToken[abc]', platform: 'android', updatedAt: 1 } },
+      notificationPrefs: { tankFull: true, motorStarted: true, faults: true, batteryLow: false, deviceOffline: true },
+      notificationLocale: 'kn',
+    });
+    assert.ok(r.ok);
+    assert.ok((await set('owner', 'users/bob/pushTokens', { t2: { token: 'ExponentPushToken[bob]' } })).ok);
+  });
+  it("reads its owner's phones, alert switches and language", async () => {
+    assert.ok((await get(CTRL, 'users/carol/pushTokens')).ok);
+    assert.equal((await get(CTRL, 'users/carol/notificationPrefs/batteryLow')).val, false);
+    assert.equal((await get(CTRL, 'users/carol/notificationLocale')).val, 'kn');
+  });
+  it('cannot read anything else about the owner, or any other user', async () => {
+    assert.equal((await get(CTRL, 'users/carol')).ok, false);
+    assert.equal((await get(CTRL, 'users/carol/devices')).ok, false);
+    assert.equal((await get(CTRL, 'users/bob/pushTokens')).ok, false);
+    assert.equal((await get('device_AQS-0A1B2D', 'users/carol/pushTokens')).ok, false);
+  });
+  it('cannot change them', async () => {
+    assert.equal((await set(CTRL, 'users/carol/notificationPrefs/faults', false)).ok, false);
+  });
+});

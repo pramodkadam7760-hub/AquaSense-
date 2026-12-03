@@ -422,6 +422,12 @@ Based on the user's two Dribbble references (Blom air purifier, Pulse smart home
 
 ## 10. Notifications (phase 6)
 
+**Changed 2026-12-03 (controller 1.6.0):** the controller sends the event alerts itself right after
+saving the event (Expo Push API; Expo holds the project's FCM V1 key). It reads only its owner's
+`pushTokens`, `notificationPrefs` and `notificationLocale` (database rule). Events older than 30 min are
+not alerted. The VPS worker below now only sends "controller offline" (`EVENT_ALERTS=true` restores the rest).
+
+
 A small Node worker on the project's VPS watches new `/devices/{id}/events/{eventId}` entries and sends an Expo push to every token of the owner if the matching pref is on. This avoids requiring Firebase Blaze / Cloud Functions:
 
 | Event | Pref | Title / body (EN) |

@@ -24,6 +24,11 @@ security is enabled for the EAS project.
 
 ## Notifications supported
 
+**Controllers 1.6.0+ send the event alerts themselves** (tank full, scheduled fill, fault, battery low;
+see `firmware/controller/notify.h`), so this worker only sends **"controller offline"** by default.
+Set `EVENT_ALERTS=true` only while older controllers are in use, or those alerts arrive twice.
+
+
 - `motor_off` with `stopReason: tank_full`
 - `motor_on` with `startReason: schedule`
 - `fault_raised`

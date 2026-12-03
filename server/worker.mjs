@@ -11,6 +11,10 @@ initializeApp({
 
 const db = getDatabase();
 const STARTED_AT = Date.now();
+// Controllers 1.6.0+ send tank full / scheduled fill / fault / battery alerts themselves
+// (firmware/controller/notify.h). Only set EVENT_ALERTS=true for older controllers, or every
+// alert arrives twice. The "controller offline" alert below always runs: only a server can send it.
+const EVENT_ALERTS = process.env.EVENT_ALERTS === 'true';
 const OFFLINE_AFTER_MS = 15 * 60 * 1000;
 const OFFLINE_CHECK_MS = 5 * 60 * 1000;
 const seenEventIds = new Set();
@@ -195,7 +199,7 @@ function watchDevice(deviceId) {
   });
 }
 
-db.ref('devices').on('child_added', (snapshot) => watchDevice(snapshot.key));
+if (EVENT_ALERTS) db.ref('devices').on('child_added', (snapshot) => watchDevice(snapshot.key));
 
 async function checkOfflineDevices() {
   const snapshot = await db.ref('devices').once('value');

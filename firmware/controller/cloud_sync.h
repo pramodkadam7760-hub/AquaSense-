@@ -544,6 +544,8 @@ static bool cloudServiceState() {
   return cloudWriteState(s);
 }
 
+#include "notify.h"
+
 // ---- events -------------------------------------------------------------------------------
 static bool cloudServiceEvents() {
   CloudEvent e;
@@ -563,6 +565,7 @@ static bool cloudServiceEvents() {
     if (code <= 0 || code == 401 || code >= 500) return false;   // try again later
     if (code != 200) LOG("[CLOUD] Event %s refused (HTTP %d) - dropped", e.type, code);
     xQueueReceive(cloudEvents, &e, 0);
+    if (code == 200) notifyForEvent(e);                  // the owner's alert, if switched on
   }
   return true;
 }
