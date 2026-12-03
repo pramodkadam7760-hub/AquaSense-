@@ -25,6 +25,7 @@ import { useTheme } from '@/theme';
 export function Screen({
   children,
   scroll = true,
+  scrollEnabled = true,
   header,
   refreshControl,
   contentStyle,
@@ -33,6 +34,8 @@ export function Screen({
 }: {
   children: ReactNode;
   scroll?: boolean;
+  /** Pause scrolling (e.g. while a marker is dragged) without remounting the page. */
+  scrollEnabled?: boolean;
   header?: ReactNode;
   refreshControl?: ReactElement<RefreshControlProps>;
   contentStyle?: StyleProp<ViewStyle>;
@@ -72,6 +75,7 @@ export function Screen({
             refreshControl={refreshControl}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
+            scrollEnabled={scrollEnabled}
           >
             <NoInternetBanner />
             {children}
@@ -226,7 +230,13 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 40,
     borderBottomRightRadius: 40,
   },
-  round: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
+  round: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   subHeader: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -5,7 +5,7 @@ import type {
   CommandResult,
   DeviceConfig,
   DeviceEvent,
-  DeviceInfo,
+  DeviceInfoPatch,
   DeviceState,
   DeviceSummary,
   FirmwareRelease,
@@ -20,10 +20,8 @@ export interface DeviceService {
   // devices owned by the current user
   subscribeMyDevices(cb: (devices: DeviceSummary[]) => void): Unsubscribe;
   claimDevice(deviceId: string, claimCode: string, name: string, tankLitres: number): Promise<void>;
-  updateDeviceInfo(
-    deviceId: string,
-    patch: Partial<Pick<DeviceInfo, 'name' | 'tankLitres'>>,
-  ): Promise<void>;
+  /** Name, tank size, pump size and electricity price (owner only). */
+  updateDeviceInfo(deviceId: string, patch: DeviceInfoPatch): Promise<void>;
   removeDevice(deviceId: string): Promise<void>;
 
   // live data
@@ -33,6 +31,12 @@ export interface DeviceService {
   subscribeEvents(
     deviceId: string,
     limit: number,
+    cb: (events: DeviceEvent[]) => void,
+  ): Unsubscribe;
+  /** Every event at or after `since` (ms), newest first: the Usage screen's 60 days. */
+  subscribeEventsSince(
+    deviceId: string,
+    since: number,
     cb: (events: DeviceEvent[]) => void,
   ): Unsubscribe;
 

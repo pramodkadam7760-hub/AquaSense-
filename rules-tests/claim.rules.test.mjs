@@ -63,6 +63,8 @@ const claim = (uid, code, id = DEV) => ({
 const release = (uid, id = DEV) => ({
   [`devices/${id}/info/ownerUid`]: null,
   [`devices/${id}/info/claimedAt`]: null,
+  [`devices/${id}/info/pumpWatts`]: null,
+  [`devices/${id}/info/pricePaise`]: null,
   [`devices/${id}/claim/${uid}`]: null,
   [`devices/${id}/public/claimed`]: false,
   [`devices/${id}/schedules`]: null,
@@ -189,6 +191,24 @@ describe('push notification settings', () => {
   });
 });
 
+describe('pump size and electricity price', () => {
+  it('the owner saves them; whole numbers in range only', async () => {
+    assert.ok((await set('bob', `devices/${DEV}/info/pumpWatts`, 900)).ok);
+    assert.ok((await set('bob', `devices/${DEV}/info/pricePaise`, 700)).ok);
+    assert.ok((await set('bob', `devices/${DEV}/info/pricePaise`, 0)).ok); // free units
+    assert.equal((await set('bob', `devices/${DEV}/info/pumpWatts`, 50)).ok, false);
+    assert.equal((await set('bob', `devices/${DEV}/info/pumpWatts`, 900.5)).ok, false);
+    assert.equal((await set('bob', `devices/${DEV}/info/pricePaise`, 9000)).ok, false);
+    assert.equal((await set('bob', `devices/${DEV}/info/pricePaise`, '700')).ok, false);
+    assert.ok((await set('bob', `devices/${DEV}/info/pricePaise`, 700)).ok);
+  });
+  it('nobody else can change them, not even the controller', async () => {
+    assert.equal((await set('carol', `devices/${DEV}/info/pumpWatts`, 1300)).ok, false);
+    assert.equal((await set(`device_${DEV}`, `devices/${DEV}/info/pricePaise`, 100)).ok, false);
+    assert.equal((await get('owner', `devices/${DEV}/info/pumpWatts`)).val, 900);
+  });
+});
+
 describe('releasing', () => {
   it('a non-owner cannot release', async () => {
     assert.equal((await update('carol', release('carol'))).ok, false);
@@ -199,6 +219,8 @@ describe('releasing', () => {
     assert.equal((await get('owner', `devices/${DEV}/info/ownerUid`)).val, null);
     assert.equal((await get('owner', `devices/${DEV}/public/claimed`)).val, false);
     assert.equal((await get('owner', `devices/${DEV}/events`)).val, null);
+    assert.equal((await get('owner', `devices/${DEV}/info/pumpWatts`)).val, null);
+    assert.equal((await get('owner', `devices/${DEV}/info/pricePaise`)).val, null);
     assert.equal((await get('owner', `users/bob/devices/${DEV}`)).val, null);
   });
   it('after release, someone else can claim it with the code', async () => {

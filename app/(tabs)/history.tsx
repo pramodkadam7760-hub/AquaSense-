@@ -1,9 +1,11 @@
 // History — spec 7.5 (Y1 chart, Y2 event list, Y3 summary), "1 + 2 Mix" (Blom "Water Analytics"):
 // the level now, round date bubbles for the last 7 days, that day's level chart, then its fills and
 // alerts. The page fades from grey into water blue.
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { DateBubbles } from '@/components/DateBubbles';
@@ -11,7 +13,7 @@ import { EventRow, FillRow } from '@/components/EventRow';
 import { LevelChart } from '@/components/LevelChart';
 import { Screen, TabHeader } from '@/components/Screen';
 import { GlassCard } from '@/components/liquid/GlassCard';
-import { Muted, Pill, Segmented } from '@/components/ui';
+import { IconTile, Muted, Pill, Segmented } from '@/components/ui';
 import { useDeviceConfig } from '@/hooks/useDeviceConfig';
 import { useSelectedDevice } from '@/hooks/useDevices';
 import { useDeviceState } from '@/hooks/useDeviceState';
@@ -28,6 +30,7 @@ import {
 import { levelBand } from '@/lib/level';
 import { dayCompact, dayShort } from '@/lib/scheduleText';
 import { formatDateTimeIst, formatDayIst, istParts } from '@/lib/time';
+import { formatLitres, formatRupees, usagePeriod } from '@/lib/usage';
 import { font, useTheme } from '@/theme';
 
 type Filter = 'all' | 'fills' | 'alerts';
@@ -41,7 +44,7 @@ export default function HistoryScreen() {
       : t('time.durMin', { n: minutes });
   const { colors, typography } = useTheme();
   const now = useNow(60_000);
-  const { deviceId } = useSelectedDevice();
+  const { deviceId, info } = useSelectedDevice();
   const { state } = useDeviceState(deviceId);
   const { config } = useDeviceConfig(deviceId);
   const { events } = useEvents(deviceId);
@@ -65,6 +68,22 @@ export default function HistoryScreen() {
     return groupItemsByDay(shown).filter((g) => g.dateKey === day?.dateKey);
   }, [items, filter, day]);
 
+  // "Water & electricity this week" (the latest events cover a week; Usage loads 60 days)
+  const usage = useMemo(
+    () =>
+      usagePeriod(events, now, 7, info?.tankLitres ?? 0, {
+        pumpWatts: info?.pumpWatts ?? null,
+        pricePaise: info?.pricePaise ?? null,
+      }).summary,
+    [events, now, info?.tankLitres, info?.pumpWatts, info?.pricePaise],
+  );
+  const usageValue = [
+    formatLitres(usage.litres),
+    usage.rupees != null ? formatRupees(usage.rupees) : null,
+  ]
+    .filter(Boolean)
+    .join('  ·  ');
+
   const startPct = config?.startPct ?? DEFAULT_CONFIG.startPct;
   const stopPct = config?.stopPct ?? DEFAULT_CONFIG.stopPct;
   const low = level != null && levelBand(level, startPct, stopPct) === 'low';
@@ -72,7 +91,11 @@ export default function HistoryScreen() {
   return (
     <Screen water header={<TabHeader title={t('history.title')} />}>
       <GlassCard frost radius={30} style={styles.levelCard} enter={0}>
-        <View style={styles.flex} accessible accessibilityLabel={`${t('home.waterLevel')}: ${level == null ? t('band.unknown') : `${Math.round(level)}%`}`}>
+        <View
+          style={styles.flex}
+          accessible
+          accessibilityLabel={`${t('home.waterLevel')}: ${level == null ? t('band.unknown') : `${Math.round(level)}%`}`}
+        >
           <View style={styles.bigRow}>
             <Text style={[typography.number, { color: colors.text }]}>
               {level == null ? t('common.dash') : Math.round(level)}
@@ -96,9 +119,10 @@ export default function HistoryScreen() {
         days={days.map((d) => ({
           key: d.dateKey,
           date: String(Number(d.dateKey.slice(-2))),
-          weekday: d.dateKey === todayKey
-            ? t('history.todayShort')
-            : (language === 'en' ? dayShort : dayCompact)(t, istParts(d.dayStart).day),
+          weekday:
+            d.dateKey === todayKey
+              ? t('history.todayShort')
+              : (language === 'en' ? dayShort : dayCompact)(t, istParts(d.dayStart).day),
           a11y: t('history.chartA11y', { day: formatDayIst(d.dayStart, language), min: d.runMin }),
         }))}
         selected={day?.dateKey ?? todayKey}
@@ -124,7 +148,9 @@ export default function HistoryScreen() {
       )}
 
       <GlassCard frost radius={24} style={styles.week} enter={1}>
-        <Text style={[typography.caption, { color: colors.textMuted }]}>{t('history.thisWeek')}</Text>
+        <Text style={[typography.caption, { color: colors.textMuted }]}>
+          {t('history.thisWeek')}
+        </Text>
         <Text style={[typography.bodyStrong, { color: colors.text }]}>
           {runTime(summary.totalRunMin)}
         </Text>
@@ -132,6 +158,34 @@ export default function HistoryScreen() {
           {t('history.weekLine', { n: summary.fills, avg: summary.avgRunMin })}
         </Text>
       </GlassCard>
+
+      {info && (
+        <Pressable
+          onPress={() => router.push('/usage')}
+          accessibilityRole="button"
+          accessibilityLabel={`${t('usage.historyCard')}: ${usageValue}`}
+        >
+          {({ pressed }) => (
+            <GlassCard
+              frost
+              radius={24}
+              style={[styles.usage, pressed && styles.pressed]}
+              enter={2}
+            >
+              <IconTile name="water-check-outline" color="#FFFFFF" bg={colors.primary} size={40} />
+              <View style={styles.flex}>
+                <Text style={[typography.caption, { color: colors.textMuted }]}>
+                  {t('usage.historyCard')}
+                </Text>
+                <Text style={[typography.bodyStrong, { color: colors.text }]} numberOfLines={1}>
+                  {usageValue}
+                </Text>
+              </View>
+              <MaterialCommunityIcons name="chevron-right" size={22} color={colors.textMuted} />
+            </GlassCard>
+          )}
+        </Pressable>
+      )}
 
       <Segmented<Filter>
         label={t('history.filter')}
@@ -174,7 +228,15 @@ const styles = StyleSheet.create({
   bigRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 2 },
   sup: { marginTop: 4, ...font('500') },
   dayLine: { textAlign: 'center', marginTop: -4 },
-  week: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, paddingVertical: 12 },
+  week: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 12,
+  },
+  usage: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 },
+  pressed: { opacity: 0.7 },
   emptyCard: { alignItems: 'center', paddingVertical: 24 },
   list: { paddingVertical: 4 },
 });

@@ -22,7 +22,16 @@ export interface DeviceInfo {
   model: string; // "AquaSense 7K"
   fw: string; // controller firmware version, written by controller
   createdAt: number;
+  /** Pump electrical input in watts (for the electricity cost), set by the owner. */
+  pumpWatts?: number;
+  /** Price of one electricity unit (kWh) in paise, set by the owner. */
+  pricePaise?: number;
 }
+
+/** What the owner can change about a tank. */
+export type DeviceInfoPatch = Partial<
+  Pick<DeviceInfo, 'name' | 'tankLitres' | 'pumpWatts' | 'pricePaise'>
+>;
 
 export interface DeviceState {
   levelPct: number | null; // 0..100, null = unknown (no valid reading)

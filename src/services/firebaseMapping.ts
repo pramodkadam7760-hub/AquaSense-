@@ -81,6 +81,8 @@ const infoSchema = z.object({
   model: str.catch(''),
   fw: str.catch(''),
   createdAt: num.catch(0),
+  pumpWatts: num.optional().catch(undefined),
+  pricePaise: num.optional().catch(undefined),
 });
 
 const stateSchema = z.object({
@@ -325,13 +327,16 @@ export function claimUpdates(
 
 /**
  * Frees a tank so it can be claimed again (remove tank / delete account): ownership, the
- * user's link, schedules and history are cleared; settings stay with the tank.
+ * user's link, schedules, history and the owner's pump size and electricity price are cleared;
+ * settings stay with the tank.
  */
 export function releaseUpdates(uid: string, deviceId: string): Record<string, unknown> {
   const d = `devices/${deviceId}`;
   return {
     [`${d}/info/ownerUid`]: null,
     [`${d}/info/claimedAt`]: null,
+    [`${d}/info/pumpWatts`]: null,
+    [`${d}/info/pricePaise`]: null,
     [`${d}/claim/${uid}`]: null,
     [`${d}/public/claimed`]: false,
     [`${d}/schedules`]: null,

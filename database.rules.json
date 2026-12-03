@@ -86,6 +86,14 @@
           "claimedAt": {
             ".write": "auth != null && (root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid || (newData.parent().child('ownerUid').val() === auth.uid && (!data.parent().child('ownerUid').exists() || data.parent().child('ownerUid').val() === '')))",
             ".validate": "newData.val() === now"
+          },
+          "pumpWatts": {
+            ".write": "auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid",
+            ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 100 && newData.val() <= 5000"
+          },
+          "pricePaise": {
+            ".write": "auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid",
+            ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 5000"
           }
         },
         "claim": {

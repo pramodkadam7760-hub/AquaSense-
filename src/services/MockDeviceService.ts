@@ -16,7 +16,7 @@ import type {
   CommandResult,
   DeviceConfig,
   DeviceEvent,
-  DeviceInfo,
+  DeviceInfoPatch,
   DeviceState,
   DeviceSummary,
   FirmwareRelease,
@@ -32,6 +32,7 @@ import {
   scheduleInputSchema,
   validateConfigPatch,
   validateScheduleSet,
+  validateInfoPatch,
   validateTankLitres,
   validateTankSetup,
 } from '@/lib/validation';
@@ -337,19 +338,11 @@ export class MockDeviceService implements DeviceService, MockDebugApi {
     this.persist();
   }
 
-  async updateDeviceInfo(
-    deviceId: string,
-    patch: Partial<Pick<DeviceInfo, 'name' | 'tankLitres'>>,
-  ): Promise<void> {
+  async updateDeviceInfo(deviceId: string, patch: DeviceInfoPatch): Promise<void> {
     await delay(300);
     const w = this.world(deviceId);
-    if (patch.tankLitres != null) {
-      const err = validateTankLitres(patch.tankLitres);
-      if (err) throw new ServiceError('validation', { tankLitres: err });
-    }
-    if (patch.name != null && !patch.name.trim()) {
-      throw new ServiceError('validation', { name: 'validation.nameRequired' });
-    }
+    const errs = validateInfoPatch(patch);
+    if (errs) throw new ServiceError('validation', errs);
     writeInfo(w, { ...patch, ...(patch.name != null ? { name: patch.name.trim() } : {}) });
     this.flush(w);
     this.persist();
@@ -389,6 +382,19 @@ export class MockDeviceService implements DeviceService, MockDebugApi {
     const l: EventListener = { limit, cb };
     const un = this.addListener(this.eventListeners, deviceId, l);
     cb(this.eventsOf(deviceId, limit));
+    return un;
+  }
+
+  subscribeEventsSince(
+    deviceId: string,
+    since: number,
+    cb: (events: DeviceEvent[]) => void,
+  ): Unsubscribe {
+    // every event (limit Infinity), then only the ones since `since`
+    const pick = (events: DeviceEvent[]) => cb(events.filter((e) => e.at >= since));
+    const l: EventListener = { limit: Infinity, cb: pick };
+    const un = this.addListener(this.eventListeners, deviceId, l);
+    pick(this.eventsOf(deviceId, Infinity));
     return un;
   }
 

@@ -92,6 +92,7 @@ export default function RootLayout() {
             <Stack.Screen name="schedule-edit" />
             <Stack.Screen name="settings-advanced" />
             <Stack.Screen name="notifications-settings" />
+            <Stack.Screen name="usage" />
             <Stack.Screen name="about" />
             <Stack.Screen name="how-it-works" />
             <Stack.Screen name="debug" />

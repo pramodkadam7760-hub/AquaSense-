@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { ElectricityForm } from '@/components/ElectricityForm';
 import { SaveStatus } from '@/components/SaveStatus';
 import { Screen, TabHeader } from '@/components/Screen';
 import { GlassCard } from '@/components/liquid/GlassCard';
@@ -26,6 +27,7 @@ import { useDeviceActions, useSelectedDevice } from '@/hooks/useDevices';
 import { useDeviceState } from '@/hooks/useDeviceState';
 import { useNow } from '@/hooks/useNow';
 import { isOffline } from '@/lib/level';
+import { PUMP_PRESETS, formatPrice } from '@/lib/usage';
 import { LIMITS, validateConfigPatch, validateTankLitres } from '@/lib/validation';
 import { AuthError, ServiceError, USE_MOCK, errorCode } from '@/services';
 import { useAppStore, type LanguagePref, type ThemePref } from '@/store/appStore';
@@ -90,6 +92,14 @@ export default function SettingsScreen() {
       setSavingInfo(false);
     }
   };
+
+  // ---- pump size + electricity price (Usage screen cost); tap the row to edit
+  const [editingPump, setEditingPump] = useState(false);
+  const pumpPreset = PUMP_PRESETS.find((p) => p.watts === info?.pumpWatts);
+  const pumpValue =
+    info?.pumpWatts && info.pricePaise != null
+      ? `${pumpPreset ? `${pumpPreset.hp} HP` : `${info.pumpWatts} W`} · ${t('usage.pricePerUnit', { price: formatPrice(info.pricePaise) })}`
+      : t('usage.notSet');
 
   // ---- T2 levels (draft until saved), T3 auto refill, T8 save status
   const [draft, setDraft] = useState<{ startPct: number; stopPct: number } | null>(null);
@@ -237,6 +247,34 @@ export default function SettingsScreen() {
                 loading={savingInfo}
               />
             </>
+          )}
+        </GlassCard>
+      )}
+
+      {info && deviceId && (
+        <GlassCard enter={1} style={editingPump ? styles.gap : styles.list}>
+          <Row
+            tint={tint}
+            icon="lightning-bolt-outline"
+            label={t('usage.pumpRow')}
+            value={pumpValue}
+            onPress={() => setEditingPump((e) => !e)}
+            right={
+              <MaterialCommunityIcons
+                name={editingPump ? 'chevron-up' : 'chevron-down'}
+                size={20}
+                color={colors.textMuted}
+              />
+            }
+            divider={editingPump}
+          />
+          {editingPump && (
+            <ElectricityForm
+              key={`${info.pumpWatts}-${info.pricePaise}`}
+              deviceId={deviceId}
+              info={info}
+              onSaved={() => setEditingPump(false)}
+            />
           )}
         </GlassCard>
       )}

@@ -12,6 +12,7 @@ import type {
   DeviceConfig,
   DeviceEvent,
   DeviceInfo,
+  DeviceInfoPatch,
   DeviceState,
   Fault,
   RejectReason,
@@ -490,10 +491,7 @@ export function writeSchedules(w: SimWorld, schedules: Schedule[]): void {
   w.versions.schedules += 1;
 }
 
-export function writeInfo(
-  w: SimWorld,
-  patch: Partial<Pick<DeviceInfo, 'name' | 'tankLitres'>>,
-): void {
+export function writeInfo(w: SimWorld, patch: DeviceInfoPatch): void {
   w.info = { ...w.info, ...patch };
   w.versions.info += 1;
 }
@@ -565,7 +563,8 @@ function rand(seed: number): number {
 export function seedHistory(w: SimWorld, now: number, fillScheduleId?: string): void {
   const today = istStartOfDay(now);
   const out: Omit<DeviceEvent, 'id'>[] = [];
-  for (let d = 6; d >= 1; d--) {
+  // 40 days, so the Usage screen's month view and its comparison have data
+  for (let d = 40; d >= 1; d--) {
     const dayStart = addDays(today, -d);
     // 6:00 AM scheduled fill (skipped on Sunday-ish day 3 because tank was full)
     const sixAm = dayStart + 6 * 3_600_000;
@@ -595,17 +594,20 @@ export function seedHistory(w: SimWorld, now: number, fillScheduleId?: string): 
         levelPct: 95,
       });
     }
-    // afternoon level-based refill
-    const pm = dayStart + (14 + Math.round(rand(d + 20) * 4)) * 3_600_000;
-    const ranPm = 600 + Math.round(rand(d + 30) * 600);
-    out.push({ type: 'motor_on', at: pm, startReason: 'level_low', levelPct: 30 });
-    out.push({
-      type: 'motor_off',
-      at: pm + ranPm * 1000,
-      stopReason: 'tank_full',
-      ranSec: ranPm,
-      levelPct: 95,
-    });
+    // afternoon level-based refill (some days the house uses less and it is not needed)
+    if (rand(d + 40) > 0.25) {
+      const pm = dayStart + (14 + Math.round(rand(d + 20) * 4)) * 3_600_000;
+      const from = 26 + Math.round(rand(d + 50) * 14);
+      const ranPm = Math.round((95 - from) * 11 + rand(d + 30) * 120);
+      out.push({ type: 'motor_on', at: pm, startReason: 'level_low', levelPct: from });
+      out.push({
+        type: 'motor_off',
+        at: pm + ranPm * 1000,
+        stopReason: 'tank_full',
+        ranSec: ranPm,
+        levelPct: 95,
+      });
+    }
     if (d === 4) {
       const t = dayStart + 19 * 3_600_000;
       out.push({ type: 'node_offline', at: t });

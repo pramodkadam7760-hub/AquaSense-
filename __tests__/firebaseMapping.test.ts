@@ -160,6 +160,8 @@ describe('claim / release updates', () => {
     expect(r['devices/AQS-0A1B2C/public/claimed']).toBe(false);
     expect(r['users/u1/devices/AQS-0A1B2C']).toBeNull();
     expect(r['devices/AQS-0A1B2C/events']).toBeNull();
+    expect(r['devices/AQS-0A1B2C/info/pumpWatts']).toBeNull();
+    expect(r['devices/AQS-0A1B2C/info/pricePaise']).toBeNull();
     expect(Object.keys(r)).not.toContain('devices/AQS-0A1B2C/config');
   });
 });

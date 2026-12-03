@@ -34,6 +34,10 @@ const HOURS = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 const MINUTE_STEP = 5;
 const PERIODS = ['AM', 'PM'] as const;
 
+/** Height of one row and of a whole wheel (for wheels used outside this picker). */
+export const WHEEL_ITEM_H = ITEM_H;
+export const WHEEL_HEIGHT = ITEM_H * VISIBLE;
+
 const clampIndex = (i: number, n: number) => Math.max(0, Math.min(n - 1, i));
 
 function WheelItem({
@@ -68,7 +72,8 @@ function WheelItem({
 }
 
 /** One snapping wheel. `index` is the selected item; the wheel follows it when it changes. */
-function Wheel({
+/** One snapping wheel column (also used by the tank setup's fill-time picker). */
+export function Wheel({
   labels,
   index,
   onChange,

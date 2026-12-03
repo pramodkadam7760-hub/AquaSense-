@@ -1,7 +1,8 @@
-// Tank setup — first-time setup in the app, after the controller is on home Wi-Fi.
-// Sensor check → empty → full → fill time → levels → review → Activate. The controller checks
-// everything again on `activate` (firmware phone_setup.h commissionTank); until that succeeds the
-// pump never runs. The controller's hotspot page keeps the same setup as a backup without internet.
+// Tank setup — first-time setup in the app, after the controller is on home Wi-Fi. Every step is a
+// picture of the customer's tank that reacts as they set it (src/components/setup/):
+// sensor check → empty mark → full mark → fill time → start/stop lines → review → Activate.
+// The controller checks everything again on `activate` (firmware phone_setup.h commissionTank);
+// until that succeeds the pump never runs. Its hotspot page keeps the same setup as a backup.
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
@@ -11,6 +12,9 @@ import { StyleSheet, Text, View } from 'react-native';
 import { FlatTank } from '@/components/FlatTank';
 import { Screen, SubHeader } from '@/components/Screen';
 import { GlassCard } from '@/components/liquid/GlassCard';
+import { FillTimePicker } from '@/components/setup/FillTimePicker';
+import { LevelsPicker } from '@/components/setup/LevelsPicker';
+import { SetupTankDiagram, type SetupMark } from '@/components/setup/SetupTankDiagram';
 import { AppButton, FieldMessage, Muted, Stepper, SwitchRow, TextField } from '@/components/ui';
 import { useDeviceActions, useSelectedDevice } from '@/hooks/useDevices';
 import { useDeviceState } from '@/hooks/useDeviceState';
@@ -18,28 +22,54 @@ import { useNow } from '@/hooks/useNow';
 import { DEFAULT_CONFIG } from '@/lib/defaults';
 import { isOffline, levelFromDistance } from '@/lib/level';
 import {
-  DEVICE_ID_RE,
-  LIMITS,
-  maxRunForFill,
-  validateTankSetup,
-  type FieldErrors,
-} from '@/lib/validation';
+  clampEmptyCm,
+  clampFullCm,
+  cmForPct,
+  diagramScaleCm,
+  SETUP_LIMITS,
+} from '@/lib/setupGeometry';
+import { DEVICE_ID_RE, maxRunForFill, validateTankSetup } from '@/lib/validation';
 import { ServiceError, errorCode } from '@/services';
 import { useTheme } from '@/theme';
 import type { TankSetup } from '@/types/aquasense';
 
 const STEPS = ['sensor', 'empty', 'full', 'fill', 'levels', 'review'] as const;
 type Step = (typeof STEPS)[number] | 'done';
-const LEVEL_STEP = 5;
 /** A reading older than this is not "live" any more (the controller sends changes within ~3 s). */
 const READING_FRESH_MS = 120_000;
 /** The controller refuses a setup when the live reading is this far beyond the empty distance. */
 const BEYOND_EMPTY_CM = 30;
+const DEFAULT_FILL_MIN = 20;
 
-/** Whole centimetres / minutes from what was typed; NaN when it is not a number. */
-function wholeNumber(text: string): number {
-  const n = Number(text.trim().replace(',', '.'));
-  return text.trim() && Number.isFinite(n) ? Math.round(n) : NaN;
+/** Type a distance; it is applied when typing ends (each keystroke would snap to the limits). */
+function CmInput({
+  value,
+  onCommit,
+  label,
+}: {
+  value: number;
+  onCommit: (cm: number) => void;
+  label: string;
+}) {
+  const [text, setText] = useState<string | null>(null); // null = show the current value
+  const commit = () => {
+    const n = Number((text ?? '').replace(',', '.'));
+    if (text != null && Number.isFinite(n) && n > 0) onCommit(Math.round(n));
+    setText(null);
+  };
+  return (
+    <TextField
+      value={text ?? String(value)}
+      onChangeText={setText}
+      onBlur={commit}
+      onSubmitEditing={commit}
+      keyboardType="number-pad"
+      returnKeyType="done"
+      suffix="cm"
+      accessibilityLabel={label}
+      style={styles.typeBox}
+    />
+  );
 }
 
 export default function TankSetupScreen() {
@@ -56,13 +86,23 @@ export default function TankSetupScreen() {
   const now = useNow(1000);
 
   const [step, setStep] = useState<Step>('sensor');
-  const [emptyText, setEmptyText] = useState('');
-  const [fullText, setFullText] = useState('');
-  const [fillText, setFillText] = useState('');
-  const [startPct, setStartPct] = useState(DEFAULT_CONFIG.startPct);
-  const [stopPct, setStopPct] = useState(DEFAULT_CONFIG.stopPct);
+  const [emptyCm, setEmptyCm] = useState<number | null>(null);
+  const [fullCm, setFullCm] = useState<number | null>(null);
+  const [fillMin, setFillMin] = useState(DEFAULT_FILL_MIN);
+  const [levels, setLevels] = useState({
+    startPct: DEFAULT_CONFIG.startPct,
+    stopPct: DEFAULT_CONFIG.stopPct,
+  });
   const [autoRefill, setAutoRefill] = useState(false); // opt-in, same as the controller page
-  const [errors, setErrors] = useState<FieldErrors>({});
+  const [scaleCm, setScaleCm] = useState(150);
+  const [dragging, setDragging] = useState(false);
+  // The "how to" demo on each picture plays until the customer first touches that step
+  const [touched, setTouched] = useState<Partial<Record<Step, boolean>>>({});
+  const onDragging = (d: boolean) => {
+    setDragging(d);
+    if (d) setTouched((cur) => ({ ...cur, [step]: true }));
+  };
+  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -76,58 +116,59 @@ export default function TankSetupScreen() {
       ? Math.round(state.distanceCm)
       : null;
 
+  const empty = emptyCm ?? 150;
+  const full = fullCm ?? clampFullCm(Math.round(empty * 0.2), empty);
   const setup: TankSetup = {
-    emptyCm: wholeNumber(emptyText),
-    fullCm: wholeNumber(fullText),
-    fillMin: wholeNumber(fillText),
-    startPct,
-    stopPct,
+    emptyCm: empty,
+    fullCm: full,
+    fillMin,
+    startPct: levels.startPct,
+    stopPct: levels.stopPct,
     autoRefill,
   };
-  const estimate =
-    reading != null && setup.emptyCm - setup.fullCm >= LIMITS.emptyCmGapMin
-      ? Math.round(levelFromDistance(reading, setup.fullCm, setup.emptyCm))
-      : null;
+  const estimate = reading != null ? Math.round(levelFromDistance(reading, full, empty)) : null;
 
+  // ---- navigation ------------------------------------------------------------------------
+  const index = step === 'done' ? STEPS.length : STEPS.indexOf(step);
   const go = (s: Step) => {
-    setErrors({});
+    setError(null);
     setFailure(null);
+    // First time on the empty step: start the mark at the live water (or 150 cm)
+    if (s === 'empty' && emptyCm == null) {
+      // Outlet pipes sit near the bottom: start deep (150 cm, or below the water if it is lower)
+      const start = clampEmptyCm(Math.max(150, reading != null ? reading + 20 : 0));
+      setEmptyCm(start);
+      setScaleCm(diagramScaleCm(start, reading));
+    }
+    if (s === 'full' && fullCm == null) setFullCm(clampFullCm(Math.round(empty * 0.2), empty));
+    if (s === 'full' || s === 'review') setScaleCm(diagramScaleCm(empty, reading));
     setStep(s);
   };
-  const index = step === 'done' ? STEPS.length : STEPS.indexOf(step);
   const back = () => go(STEPS[Math.max(0, index - 1)] ?? 'sensor');
-
-  /** Checks only what the current step asks for; Next moves on when it is fine. */
   const next = () => {
-    const e: FieldErrors = {};
-    if (step === 'empty') {
-      if (Number.isNaN(setup.emptyCm)) e.emptyCm = 'setup.enterNumber';
-      else if (setup.emptyCm > LIMITS.emptyCmMax) e.emptyCm = 'validation.emptyCmMax';
-      else if (setup.emptyCm < LIMITS.fullCmMin + LIMITS.emptyCmGapMin)
-        e.emptyCm = 'setup.emptyTooSmall';
-      else if (reading != null && reading > setup.emptyCm + BEYOND_EMPTY_CM)
-        e.emptyCm = 'setup.readingBeyondEmpty';
-    } else if (step === 'full') {
-      if (Number.isNaN(setup.fullCm)) e.fullCm = 'setup.enterNumber';
-      else if (setup.fullCm < LIMITS.fullCmMin) e.fullCm = 'validation.fullCmMin';
-      else if (setup.emptyCm < setup.fullCm + LIMITS.emptyCmGapMin)
-        e.fullCm = 'validation.emptyCmGap';
-    } else if (step === 'fill') {
-      if (
-        Number.isNaN(setup.fillMin) ||
-        setup.fillMin < LIMITS.fillMinMin ||
-        setup.fillMin > LIMITS.fillMinMax
-      ) {
-        e.fillMin = 'validation.fillMinRange';
-      }
-    } else if (step === 'levels') {
-      if (stopPct < startPct + LIMITS.stopStartGapMin) e.stopPct = 'validation.stopStartGap';
-    }
-    if (Object.keys(e).length) {
-      setErrors(e);
+    if (step === 'empty' && reading != null && reading > empty + BEYOND_EMPTY_CM) {
+      setError(t('setup.readingBeyondEmpty'));
       return;
     }
     go(STEPS[Math.min(STEPS.length - 1, index + 1)] ?? 'review');
+  };
+
+  // Dragging to the bottom of the picture makes it deeper
+  const growScale = (cm: number) => {
+    if (cm >= scaleCm - 2 && scaleCm < SETUP_LIMITS.maxEmptyCm) setScaleCm(diagramScaleCm(cm + 50));
+  };
+  const moveEmpty = (cm: number) => {
+    setTouched((cur) => ({ ...cur, [step]: true }));
+    const v = clampEmptyCm(cm);
+    setEmptyCm(v);
+    if (fullCm != null) setFullCm(clampFullCm(fullCm, v));
+    setError(null);
+    growScale(v);
+  };
+  const moveFull = (cm: number) => {
+    setTouched((cur) => ({ ...cur, [step]: true }));
+    setFullCm(clampFullCm(cm, empty));
+    setError(null);
   };
 
   const activate = async () => {
@@ -155,25 +196,60 @@ export default function TankSetupScreen() {
     }
   };
 
-  const levelsShown = (s: number, p: number) => {
-    setStartPct(Math.min(LIMITS.startPctMax, Math.max(LIMITS.startPctMin, s)));
-    setStopPct(Math.min(LIMITS.stopPctMax, Math.max(LIMITS.stopPctMin, p)));
-    setErrors({});
+  // ---- pieces ------------------------------------------------------------------------------
+  const diagramLabels = {
+    overflowLabel: t('setup.overflow'),
+    outletLabel: t('setup.outlet'),
+  };
+  const waterMark = (): SetupMark[] =>
+    reading != null
+      ? [
+          {
+            key: 'water',
+            cm: reading,
+            color: colors.primary,
+            label: t('setup.markWater', { cm: reading }),
+            dashed: true,
+          },
+        ]
+      : [];
+  const emptyMark: SetupMark = {
+    key: 'empty',
+    cm: empty,
+    color: colors.text,
+    label: t('setup.markEmpty', { cm: empty }),
+    dashed: true,
+  };
+  const fullMark: SetupMark = {
+    key: 'full',
+    cm: full,
+    color: colors.stopLine,
+    label: t('setup.markFull', { cm: full }),
   };
 
-  const readingLine = (
-    <View style={styles.readingRow}>
-      <MaterialCommunityIcons
-        name={reading != null ? 'access-point' : 'access-point-off'}
-        size={22}
-        color={reading != null ? colors.primary : colors.textMuted}
+  /** − value + buttons, "use current reading" and a typing box for the mark being set. */
+  const fineTune = (value: number, onSet: (cm: number) => void, label: string) => (
+    <View style={styles.gap}>
+      <Stepper
+        label={label}
+        value={`${value} cm`}
+        onMinus={() => onSet(value - 1)}
+        onPlus={() => onSet(value + 1)}
       />
-      <Text
-        accessibilityLiveRegion="polite"
-        style={[typography.bodyStrong, styles.flex, { color: colors.text }]}
-      >
-        {reading != null ? t('setup.liveReading', { cm: reading }) : t('setup.noReading')}
-      </Text>
+      <View style={styles.row}>
+        <Muted style={styles.flex}>{t('setup.orType')}</Muted>
+        <View style={styles.typeWrap}>
+          <CmInput value={value} onCommit={onSet} label={label} />
+        </View>
+      </View>
+      {reading != null && (
+        <AppButton
+          variant="outline"
+          icon="target"
+          label={t('setup.useReading', { cm: reading })}
+          onPress={() => onSet(reading)}
+        />
+      )}
     </View>
   );
 
@@ -186,7 +262,11 @@ export default function TankSetupScreen() {
     </View>
   );
 
-  // ---- things that stop the setup ------------------------------------------------------
+  const heading = (title: string) => (
+    <Text style={[typography.heading, { color: colors.text }]}>{title}</Text>
+  );
+
+  // ---- things that stop the setup ----------------------------------------------------------
   if (!deviceId) {
     return (
       <Screen header={<SubHeader title={t('setup.title')} />}>
@@ -216,21 +296,24 @@ export default function TankSetupScreen() {
   }
 
   return (
-    <Screen header={<SubHeader title={t('setup.title')} />}>
+    <Screen header={<SubHeader title={t('setup.title')} />} scrollEnabled={!dragging}>
       {step !== 'done' && (
-        <View style={styles.progressWrap}>
-          <Muted>{t('setup.stepOf', { n: index + 1, total: STEPS.length })}</Muted>
-          <View style={[styles.progressTrack, { backgroundColor: colors.border }]}>
+        <View
+          style={styles.progressRow}
+          accessibilityLabel={t('setup.stepOf', { n: index + 1, total: STEPS.length })}
+        >
+          {STEPS.map((s, i) => (
             <View
+              key={s}
               style={[
-                styles.progressFill,
+                styles.progressDot,
                 {
-                  backgroundColor: colors.primary,
-                  width: `${((index + 1) / STEPS.length) * 100}%`,
+                  backgroundColor: i <= index ? colors.primary : colors.border,
+                  flex: i === index ? 2 : 1,
                 },
               ]}
             />
-          </View>
+          ))}
         </View>
       )}
 
@@ -251,9 +334,40 @@ export default function TankSetupScreen() {
 
       {step === 'sensor' && (
         <GlassCard style={styles.gap}>
-          <Text style={[typography.heading, { color: colors.text }]}>{t('setup.sensorTitle')}</Text>
-          <Muted>{t('setup.sensorBody')}</Muted>
-          {readingLine}
+          {heading(t('setup.sensorTitle'))}
+          <Muted>{t('setup.line.sensor')}</Muted>
+          <SetupTankDiagram
+            scaleCm={diagramScaleCm(reading)}
+            readingCm={reading}
+            marks={waterMark()}
+            pulses={reading != null}
+            {...diagramLabels}
+            a11yLabel={
+              reading != null ? t('setup.liveReading', { cm: reading }) : t('setup.noReading')
+            }
+          />
+          <View
+            accessibilityLiveRegion="polite"
+            style={[
+              styles.statusChip,
+              { backgroundColor: reading != null ? colors.success : colors.surfaceAlt },
+            ]}
+          >
+            <MaterialCommunityIcons
+              name={reading != null ? 'check-circle' : 'timer-sand'}
+              size={22}
+              color={reading != null ? '#FFFFFF' : colors.textMuted}
+            />
+            <Text
+              style={[
+                typography.bodyStrong,
+                styles.flexShrink,
+                { color: reading != null ? '#FFFFFF' : colors.text },
+              ]}
+            >
+              {reading != null ? t('setup.sensorOk', { cm: reading }) : t('setup.noReading')}
+            </Text>
+          </View>
           {reading == null && !offline && <Muted>{t('setup.sensorTips')}</Muted>}
           {nav(t('common.continue'), reading == null)}
         </GlassCard>
@@ -261,104 +375,70 @@ export default function TankSetupScreen() {
 
       {step === 'empty' && (
         <GlassCard style={styles.gap}>
-          <Text style={[typography.heading, { color: colors.text }]}>{t('setup.emptyTitle')}</Text>
-          <Muted>{t('setup.emptyBody')}</Muted>
-          {readingLine}
-          <TextField
-            label={t('setup.emptyLabel')}
-            value={emptyText}
-            onChangeText={setEmptyText}
-            keyboardType="number-pad"
-            suffix="cm"
-            error={errors.emptyCm ? t(errors.emptyCm) : null}
+          {heading(t('setup.emptyTitle'))}
+          <Muted>{t('setup.line.empty')}</Muted>
+          <SetupTankDiagram
+            scaleCm={scaleCm}
+            readingCm={reading}
+            marks={[emptyMark]}
+            active="empty"
+            showOutletAtCm={empty}
+            demoToCm={touched.empty ? undefined : empty}
+            pulses={false}
+            onDrag={moveEmpty}
+            onDragging={onDragging}
+            {...diagramLabels}
+            a11yLabel={t('setup.emptyLabel')}
           />
-          {reading != null && (
-            <AppButton
-              variant="ghost"
-              icon="target"
-              label={t('setup.useReading', { cm: reading })}
-              onPress={() => setEmptyText(String(reading))}
-            />
-          )}
-          <Muted>{t('setup.useReadingEmptyHint')}</Muted>
+          {fineTune(empty, moveEmpty, t('setup.emptyLabel'))}
+          <FieldMessage text={error} />
           {nav()}
         </GlassCard>
       )}
 
       {step === 'full' && (
         <GlassCard style={styles.gap}>
-          <Text style={[typography.heading, { color: colors.text }]}>{t('setup.fullTitle')}</Text>
-          <Muted>{t('setup.fullBody')}</Muted>
-          {readingLine}
-          <TextField
-            label={t('setup.fullLabel')}
-            value={fullText}
-            onChangeText={setFullText}
-            keyboardType="number-pad"
-            suffix="cm"
-            error={errors.fullCm ? t(errors.fullCm) : null}
+          {heading(t('setup.fullTitle'))}
+          <Muted>{t('setup.line.full')}</Muted>
+          <SetupTankDiagram
+            scaleCm={scaleCm}
+            readingCm={reading}
+            marks={[emptyMark, fullMark]}
+            active="full"
+            showOutletAtCm={empty}
+            showBlindZone
+            demoToCm={touched.full ? undefined : full}
+            pulses={false}
+            onDrag={moveFull}
+            onDragging={onDragging}
+            {...diagramLabels}
+            a11yLabel={t('setup.fullLabel')}
           />
-          {reading != null && (
-            <AppButton
-              variant="ghost"
-              icon="target"
-              label={t('setup.useReading', { cm: reading })}
-              onPress={() => setFullText(String(reading))}
-            />
-          )}
-          <Muted>{t('setup.useReadingFullHint')}</Muted>
+          {fineTune(full, moveFull, t('setup.fullLabel'))}
           {nav()}
         </GlassCard>
       )}
 
       {step === 'fill' && (
         <GlassCard style={styles.gap}>
-          <Text style={[typography.heading, { color: colors.text }]}>{t('setup.fillTitle')}</Text>
-          <Muted>{t('setup.fillBody')}</Muted>
-          <TextField
-            label={t('setup.fillLabel')}
-            value={fillText}
-            onChangeText={setFillText}
-            keyboardType="number-pad"
-            suffix={t('setup.minutes')}
-            error={errors.fillMin ? t(errors.fillMin) : null}
-          />
-          {!Number.isNaN(setup.fillMin) &&
-            setup.fillMin >= LIMITS.fillMinMin &&
-            setup.fillMin <= LIMITS.fillMinMax && (
-              <Muted>{t('setup.cutoff', { min: maxRunForFill(setup.fillMin) })}</Muted>
-            )}
+          {heading(t('setup.fillTitle'))}
+          <Muted>{t('setup.line.fill')}</Muted>
+          <FillTimePicker minutes={fillMin} onChange={setFillMin} />
           {nav()}
         </GlassCard>
       )}
 
       {step === 'levels' && (
         <GlassCard style={styles.gap}>
-          <Text style={[typography.heading, { color: colors.text }]}>{t('setup.levelsTitle')}</Text>
-          <View style={styles.levels}>
-            <FlatTank level={estimate} width={104} startPct={startPct} stopPct={stopPct} />
-            <View style={styles.steppers}>
-              <Stepper
-                label={t('settings.startLevel')}
-                value={`${startPct} %`}
-                valueColor={colors.refillLine}
-                onMinus={() => levelsShown(startPct - LEVEL_STEP, stopPct)}
-                onPlus={() => levelsShown(startPct + LEVEL_STEP, stopPct)}
-                minusDisabled={startPct <= LIMITS.startPctMin}
-                plusDisabled={startPct >= LIMITS.startPctMax}
-              />
-              <Stepper
-                label={t('settings.stopLevel')}
-                value={`${stopPct} %`}
-                valueColor={colors.stopLine}
-                onMinus={() => levelsShown(startPct, stopPct - LEVEL_STEP)}
-                onPlus={() => levelsShown(startPct, stopPct + LEVEL_STEP)}
-                minusDisabled={stopPct <= LIMITS.stopPctMin}
-                plusDisabled={stopPct >= LIMITS.stopPctMax}
-              />
-            </View>
-          </View>
-          <FieldMessage text={errors.stopPct ? t(errors.stopPct) : null} />
+          {heading(t('setup.levelsTitle'))}
+          <Muted>{t('setup.line.levels')}</Muted>
+          <LevelsPicker
+            startPct={levels.startPct}
+            stopPct={levels.stopPct}
+            levelPct={estimate}
+            onChange={setLevels}
+            onDragging={onDragging}
+          />
           <SwitchRow
             icon="autorenew"
             label={t('settings.autoRefill')}
@@ -367,7 +447,9 @@ export default function TankSetupScreen() {
             divider={false}
           />
           <Muted>
-            {autoRefill ? t('setup.autoOnHint', { start: startPct }) : t('setup.autoOffHint')}
+            {autoRefill
+              ? t('setup.autoOnHint', { start: levels.startPct })
+              : t('setup.autoOffHint')}
           </Muted>
           {nav()}
         </GlassCard>
@@ -375,27 +457,53 @@ export default function TankSetupScreen() {
 
       {step === 'review' && (
         <GlassCard style={styles.gap}>
-          <Text style={[typography.heading, { color: colors.text }]}>{t('setup.reviewTitle')}</Text>
-          {[
-            [t('setup.emptyLabel'), `${setup.emptyCm} cm`],
-            [t('setup.fullLabel'), `${setup.fullCm} cm`],
-            [t('setup.levelNow'), estimate != null ? `${estimate} %` : t('common.dash')],
-            [t('setup.fillLabel'), `${setup.fillMin} ${t('setup.minutes')}`],
-            [t('setup.cutoffLabel'), `${maxRunForFill(setup.fillMin)} ${t('setup.minutes')}`],
-            [
-              t('setup.levelsLabel'),
-              t('addDevice.settingsLevels', { start: startPct, stop: stopPct }),
-            ],
-            [t('settings.autoRefill'), autoRefill ? t('setup.on') : t('setup.off')],
-          ].map(([label, value]) => (
-            <View key={label} style={[styles.reviewRow, { borderColor: colors.border }]}>
-              <Text style={[typography.body, styles.flex, { color: colors.textMuted }]}>
-                {label}
-              </Text>
-              <Text style={[typography.bodyStrong, { color: colors.text }]}>{value}</Text>
-            </View>
-          ))}
-          <Muted>{t('setup.activateHint')}</Muted>
+          {heading(t('setup.reviewTitle'))}
+          <Muted>{t('setup.line.review')}</Muted>
+          <SetupTankDiagram
+            scaleCm={scaleCm}
+            readingCm={reading}
+            pulses={false}
+            showOutletAtCm={empty}
+            marks={[
+              emptyMark,
+              fullMark,
+              {
+                key: 'stop',
+                cm: cmForPct(levels.stopPct, empty, full),
+                color: colors.stopLine,
+                label: `${t('settings.stopLevel')} ${levels.stopPct} %`,
+                dashed: true,
+              },
+              {
+                key: 'start',
+                cm: cmForPct(levels.startPct, empty, full),
+                color: colors.refillLine,
+                label: `${t('settings.startLevel')} ${levels.startPct} %`,
+                dashed: true,
+              },
+            ]}
+            {...diagramLabels}
+            a11yLabel={t('setup.reviewTitle')}
+          />
+          <View style={styles.chips}>
+            {[
+              {
+                icon: 'water-percent' as const,
+                text: estimate != null ? t('setup.chipNow', { pct: estimate }) : t('common.dash'),
+              },
+              { icon: 'timer-outline' as const, text: t('setup.chipFill', { min: fillMin }) },
+              {
+                icon: 'shield-check-outline' as const,
+                text: t('setup.chipCutoff', { min: maxRunForFill(fillMin) }),
+              },
+              { icon: 'autorenew' as const, text: autoRefill ? t('setup.on') : t('setup.off') },
+            ].map((c) => (
+              <View key={c.icon} style={[styles.chip, { backgroundColor: colors.surfaceAlt }]}>
+                <MaterialCommunityIcons name={c.icon} size={18} color={colors.primary} />
+                <Text style={[typography.caption, { color: colors.text }]}>{c.text}</Text>
+              </View>
+            ))}
+          </View>
           <FieldMessage text={failure} />
           <View style={styles.navRow}>
             <AppButton
@@ -418,11 +526,20 @@ export default function TankSetupScreen() {
 
       {step === 'done' && (
         <GlassCard style={styles.center}>
-          <MaterialCommunityIcons name="check-circle" size={48} color={colors.primary} />
-          <Text style={[typography.heading, { color: colors.text }]}>{t('setup.doneTitle')}</Text>
+          <FlatTank
+            level={estimate}
+            width={150}
+            startPct={levels.startPct}
+            stopPct={levels.stopPct}
+            pumping={autoRefill && estimate != null && estimate <= levels.startPct}
+          />
+          <View style={styles.doneTitle}>
+            <MaterialCommunityIcons name="check-circle" size={28} color={colors.success} />
+            <Text style={[typography.heading, { color: colors.text }]}>{t('setup.doneTitle')}</Text>
+          </View>
           <Muted>
             {autoRefill
-              ? t('setup.doneAuto', { start: startPct, stop: stopPct })
+              ? t('setup.doneAuto', { start: levels.startPct, stop: levels.stopPct })
               : t('setup.doneManual')}
           </Muted>
           <AppButton
@@ -438,21 +555,31 @@ export default function TankSetupScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  flexShrink: { flexShrink: 1 },
   gap: { gap: 12 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   center: { alignItems: 'center', gap: 12 },
   stretch: { alignSelf: 'stretch' },
   navRow: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  readingRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
-  progressWrap: { gap: 6 },
-  progressTrack: { height: 6, borderRadius: 3, overflow: 'hidden' },
-  progressFill: { height: 6, borderRadius: 3 },
-  levels: { flexDirection: 'row', alignItems: 'center', gap: 16 },
-  steppers: { flex: 1, gap: 10 },
-  reviewRow: {
+  progressRow: { flexDirection: 'row', gap: 6 },
+  progressDot: { height: 6, borderRadius: 3 },
+  statusChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    minHeight: 40,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+    padding: 12,
+    borderRadius: 14,
   },
+  typeBox: { minWidth: 70 },
+  typeWrap: { width: 130 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  doneTitle: { flexDirection: 'row', alignItems: 'center', gap: 8 },
 });

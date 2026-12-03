@@ -4,8 +4,14 @@
 // Green line = pump stops (stopPct), orange line = refill starts (startPct; pulses when below it).
 // Drawn in a 200 × 260 box and scaled to `width`.
 import * as Haptics from 'expo-haptics';
-import { useEffect, useId, useRef } from 'react';
-import { Pressable, View, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
+import {
+  Pressable,
+  View,
+  type GestureResponderEvent,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import Animated, {
   Easing,
   useAnimatedProps,
@@ -31,6 +37,7 @@ import Svg, {
 import { useLoop } from '@/hooks/useLoop';
 import { useTilt } from '@/hooks/useTilt';
 import { useTheme } from '@/theme';
+import { levelY } from '@/lib/flatTankGeometry';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 const AnimatedLine = Animated.createAnimatedComponent(Line);
@@ -42,16 +49,10 @@ const BODY =
   'M 44 58 C 44 44 58 36 76 34 L 124 34 C 142 36 156 44 156 58 L 156 226 ' +
   'Q 156 244 138 244 L 62 244 Q 44 244 44 226 Z';
 const RIBS = [96, 142, 188];
-const BOTTOM = 244;
-const SPAN = 190; // 0 % at y 244, 100 % at y 54
 const VIEW_W = 200;
 const STREAM_X = 100;
 
-/** Water surface y for a level (0..100). */
-export function levelY(pct: number): number {
-  'worklet';
-  return BOTTOM - (Math.max(0, Math.min(100, pct)) / 100) * SPAN;
-}
+export { levelY };
 
 /** Wavy water shape; `slope` tilts the surface around the tank's centre line. */
 function wavePath(y: number, amp: number, step: number, shift: number, slope: number): string {
@@ -87,25 +88,55 @@ function Bubble({
     const p = (loop.value + i / 6) % 1;
     const top = levelY(lv.value) + 8;
     const cy = 236 - p * Math.max(0, 236 - top);
-    return { cy, cx: x + Math.sin(p * 6 + i) * 3, opacity: p < 0.1 ? p * 8 : p > 0.85 ? (1 - p) * 6 : 0.8 };
+    return {
+      cy,
+      cx: x + Math.sin(p * 6 + i) * 3,
+      opacity: p < 0.1 ? p * 8 : p > 0.85 ? (1 - p) * 6 : 0.8,
+    };
   });
   return <AnimatedCircle r={r} fill={color} animatedProps={props} />;
 }
 
 /** Ring spreading out where the stream hits the water. */
-function SplashRing({ i, lv, loop, color }: { i: number; lv: SharedValue<number>; loop: SharedValue<number>; color: string }) {
+function SplashRing({
+  i,
+  lv,
+  loop,
+  color,
+}: {
+  i: number;
+  lv: SharedValue<number>;
+  loop: SharedValue<number>;
+  color: string;
+}) {
   const props = useAnimatedProps(() => {
     const p = (loop.value + i / 2) % 1;
     const rx = 5 + p * 26;
     return { cy: levelY(lv.value), rx, ry: rx * 0.22, strokeOpacity: (1 - p) * 0.9 };
   });
   return (
-    <AnimatedEllipse cx={STREAM_X} fill="none" stroke={color} strokeWidth={1.6} animatedProps={props} />
+    <AnimatedEllipse
+      cx={STREAM_X}
+      fill="none"
+      stroke={color}
+      strokeWidth={1.6}
+      animatedProps={props}
+    />
   );
 }
 
 /** Small droplet thrown up by the splash. */
-function Droplet({ i, lv, loop, color }: { i: number; lv: SharedValue<number>; loop: SharedValue<number>; color: string }) {
+function Droplet({
+  i,
+  lv,
+  loop,
+  color,
+}: {
+  i: number;
+  lv: SharedValue<number>;
+  loop: SharedValue<number>;
+  color: string;
+}) {
   const dir = i % 2 === 0 ? -1 : 1;
   const reach = 8 + (i % 3) * 5;
   const props = useAnimatedProps(() => {
@@ -131,6 +162,7 @@ export function FlatTank({
   style,
   accessibilityLabel,
   accessibilityHint,
+  children,
 }: {
   /** 0..100, or null when unknown (empty, grey). */
   level: number | null;
@@ -148,6 +180,8 @@ export function FlatTank({
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
   accessibilityHint?: string;
+  /** Extra drawing on top of the tank, in the tank's 200 × 260 coordinates (tank setup). */
+  children?: ReactNode;
 }) {
   const { colors } = useTheme();
   const reduce = useReducedMotion();
@@ -167,9 +201,12 @@ export function FlatTank({
   useEffect(() => {
     lv.value = withTiming(level ?? 0, { duration: 1200, easing: Easing.out(Easing.cubic) });
   }, [level, lv]);
-  useEffect(() => () => {
-    if (pressTimer.current) clearTimeout(pressTimer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (pressTimer.current) clearTimeout(pressTimer.current);
+    },
+    [],
+  );
 
   const calm = muted ? 0 : pumping ? 7 : 4;
   const frontProps = useAnimatedProps(() => {
@@ -199,7 +236,9 @@ export function FlatTank({
     };
   });
   const low = level != null && startPct != null && level < startPct && !muted;
-  const refillProps = useAnimatedProps(() => ({ opacity: low && !reduce ? 0.35 + pulse.value * 0.65 : 1 }));
+  const refillProps = useAnimatedProps(() => ({
+    opacity: low && !reduce ? 0.35 + pulse.value * 0.65 : 1,
+  }));
 
   const tap = (e: GestureResponderEvent) => {
     // Web doesn't always report where in the tank the tap landed; fall back to the middle.
@@ -255,7 +294,12 @@ export function FlatTank({
         strokeWidth={8}
         strokeLinecap="round"
       />
-      <Path d="M 87 24.6 A 13 3 0 0 0 113 24.6" fill="none" stroke={colors.tankRim} strokeWidth={2.2} />
+      <Path
+        d="M 87 24.6 A 13 3 0 0 0 113 24.6"
+        fill="none"
+        stroke={colors.tankRim}
+        strokeWidth={2.2}
+      />
 
       <G clipPath={`url(#${uid}body)`}>
         {showFlow && (
@@ -283,7 +327,12 @@ export function FlatTank({
             <SplashRing key={`r${i}`} i={i} lv={lv} loop={fizz} color={colors.bubble} />
           ))}
         {touchable && (
-          <AnimatedEllipse fill="none" stroke="#FFFFFF" strokeWidth={2} animatedProps={rippleProps} />
+          <AnimatedEllipse
+            fill="none"
+            stroke="#FFFFFF"
+            strokeWidth={2}
+            animatedProps={rippleProps}
+          />
         )}
         {RIBS.map((y) => (
           <Line
@@ -346,6 +395,7 @@ export function FlatTank({
           <Circle cx={160} cy={levelY(startPct)} r={low ? 5 : 4} fill={colors.refillLine} />
         </AnimatedG>
       )}
+      {children}
     </Svg>
   );
 

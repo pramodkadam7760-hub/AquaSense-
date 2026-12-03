@@ -84,7 +84,10 @@
     "schedulesMax": "You can have at most 8 schedules",
     "pauseOverlap": "This pause window overlaps another pause window",
     "numberRequired": "Enter a number",
-    "fillMinRange": "Fill time: 4–160 min"
+    "fillMinRange": "Fill time: 4–160 min",
+    "pumpWattsRange": "Pump power must be between 100 and 5000 W",
+    "pumpRequired": "Pick your pump size or type its watts",
+    "priceRange": "Price must be between ₹0 and ₹50 per unit"
   },
   "time": {
     "justNow": "just now",
@@ -712,7 +715,27 @@
     "doneManual": "Auto refill is off. Start the pump from Home, or add a schedule.",
     "enterNumber": "Enter a number in centimetres.",
     "emptyTooSmall": "Empty distance must be at least 45 cm (full needs 25 cm + 20 cm gap).",
-    "readingBeyondEmpty": "The sensor reads further than this. Check the empty distance."
+    "readingBeyondEmpty": "The sensor reads further than this. Check the empty distance.",
+    "overflow": "Overflow",
+    "outlet": "Outlet",
+    "markWater": "Water {{cm}} cm",
+    "markEmpty": "Empty {{cm}} cm",
+    "markFull": "Full {{cm}} cm",
+    "sensorOk": "Sensor working · water at {{cm}} cm",
+    "chipNow": "Now {{pct}} %",
+    "chipFill": "Fills in {{min}} min",
+    "chipCutoff": "Safety stop {{min}} min",
+    "orType": "Or type the measurement",
+    "line": {
+      "sensor": "Switch on the sensor on the tank lid.",
+      "empty": "Measure from the sensor down to the outlet pipe. Drag the dark line there.",
+      "full": "Measure from the sensor down to the overflow pipe. Drag the green line there.",
+      "fill": "How long does an empty tank take to fill?",
+      "levels": "Drag the lines: orange starts the pump, green stops it.",
+      "review": "Check the lines, then tap Activate."
+    },
+    "pumpOn": "Pump ON",
+    "pumpOff": "Pump OFF"
   },
   "ctrlWifi": {
     "addIntro": "Next, connect the controller to your home Wi-Fi. The app does it for you; keep your phone near the controller.",
@@ -751,5 +774,43 @@
       "invalid": "The controller did not accept this Wi-Fi name or password.",
       "test_failed": "The controller could not join \"{{name}}\". Check the password, and that it is a 2.4 GHz network in range."
     }
+  },
+  "usage": {
+    "title": "Usage",
+    "period": "Period",
+    "week": "Week",
+    "month": "Month",
+    "waterWeek": "Water used · last 7 days",
+    "waterMonth": "Water used · last 30 days",
+    "lessWeek": "{{n}} % less than last week",
+    "moreWeek": "{{n}} % more than last week",
+    "sameWeek": "Same as last week",
+    "lessMonth": "{{n}} % less than the 30 days before",
+    "moreMonth": "{{n}} % more than the 30 days before",
+    "sameMonth": "Same as the 30 days before",
+    "perDay": "Per day",
+    "fills": "Fills",
+    "pumpTime": "Pump time",
+    "chart": "Chart",
+    "water": "Water",
+    "cost": "Cost",
+    "pumpFor": "pump {{time}}",
+    "a11yBar": "{{day}}: {{value}}",
+    "noData": "No pump runs in this period yet.",
+    "costLine": "{{units}} units · about {{cost}}",
+    "pumpLine": "{{pump}} · {{price}} per unit",
+    "change": "Change",
+    "setupTitle": "See what the pump costs",
+    "setupBody": "Pick your pump size (see the pump label) and the price per unit from your electricity bill.",
+    "pumpSize": "Pump size",
+    "pumpWatts": "Pump power",
+    "price": "Electricity price",
+    "perUnit": "₹ per unit",
+    "saved": "Saved",
+    "note": "Worked out from the water the pump filled, so the figures are close, not exact.",
+    "historyCard": "Water & electricity this week",
+    "pumpRow": "Pump & electricity",
+    "notSet": "Not set",
+    "pricePerUnit": "{{price}}/unit"
   }
 }

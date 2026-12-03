@@ -2,7 +2,13 @@
 // Messages are i18n keys (see src/i18n/en.json → "validation").
 import { z } from 'zod';
 
-import type { DeviceConfig, Schedule, ScheduleInput, TankSetup } from '@/types/aquasense';
+import type {
+  DeviceConfig,
+  DeviceInfoPatch,
+  Schedule,
+  ScheduleInput,
+  TankSetup,
+} from '@/types/aquasense';
 import { HHMM_RE, hhmmToMinutes } from './time';
 
 export const LIMITS = {
@@ -21,6 +27,9 @@ export const LIMITS = {
   maxRunMax: 240,
   tankLitresMin: 100,
   tankLitresMax: 100000,
+  pumpWattsMin: 100, // electricity cost: pump input power
+  pumpWattsMax: 5000,
+  pricePaiseMax: 5000, // ₹0–50 per unit (₹0: free units)
   schedulesMax: 8,
   labelMax: 30,
   fillMinMin: 4, // tank setup: minutes to fill an empty tank (same as the controller)
@@ -175,6 +184,42 @@ export function validateTankSetup(input: TankSetup): ValidationResult<TankSetup>
 export function validateTankLitres(v: number): string | null {
   const r = tankLitresSchema.safeParse(v);
   return r.success ? null : (r.error.issues[0]?.message ?? 'validation.tankLitresRange');
+}
+
+export const pumpWattsSchema = int()
+  .min(LIMITS.pumpWattsMin, 'validation.pumpWattsRange')
+  .max(LIMITS.pumpWattsMax, 'validation.pumpWattsRange');
+export const pricePaiseSchema = int()
+  .min(0, 'validation.priceRange')
+  .max(LIMITS.pricePaiseMax, 'validation.priceRange');
+
+export function validatePumpWatts(v: number): string | null {
+  const r = pumpWattsSchema.safeParse(v);
+  return r.success ? null : (r.error.issues[0]?.message ?? 'validation.pumpWattsRange');
+}
+
+export function validatePricePaise(v: number): string | null {
+  const r = pricePaiseSchema.safeParse(v);
+  return r.success ? null : (r.error.issues[0]?.message ?? 'validation.priceRange');
+}
+
+/** Field → i18n message for a tank info change, or null when it is fine. */
+export function validateInfoPatch(patch: DeviceInfoPatch): Partial<Record<string, string>> | null {
+  const errs: Partial<Record<string, string>> = {};
+  if (patch.tankLitres != null) {
+    const e = validateTankLitres(patch.tankLitres);
+    if (e) errs.tankLitres = e;
+  }
+  if (patch.name != null && !patch.name.trim()) errs.name = 'validation.nameRequired';
+  if (patch.pumpWatts != null) {
+    const e = validatePumpWatts(patch.pumpWatts);
+    if (e) errs.pumpWatts = e;
+  }
+  if (patch.pricePaise != null) {
+    const e = validatePricePaise(patch.pricePaise);
+    if (e) errs.pricePaise = e;
+  }
+  return Object.keys(errs).length ? errs : null;
 }
 
 export function validateScheduleInput(input: ScheduleInput): ValidationResult<ScheduleInput> {

@@ -13,6 +13,7 @@ import {
   remove,
   serverTimestamp,
   set,
+  startAt,
   update,
 } from '@react-native-firebase/database';
 
@@ -20,6 +21,7 @@ import {
   CLAIM_CODE_RE,
   DEVICE_ID_RE,
   validateConfigPatch,
+  validateInfoPatch,
   validateScheduleSet,
   validateTankLitres,
   validateTankSetup,
@@ -31,6 +33,7 @@ import type {
   DeviceConfig,
   DeviceEvent,
   DeviceInfo,
+  DeviceInfoPatch,
   DeviceState,
   DeviceSummary,
   FirmwareRelease,
@@ -207,21 +210,18 @@ export class FirebaseDeviceService implements DeviceService {
     }
   }
 
-  async updateDeviceInfo(
-    deviceId: string,
-    patch: Partial<Pick<DeviceInfo, 'name' | 'tankLitres'>>,
-  ): Promise<void> {
-    if (patch.tankLitres != null) {
-      const err = validateTankLitres(patch.tankLitres);
-      if (err) throw new ServiceError('validation', { tankLitres: err });
-    }
-    if (patch.name != null && !patch.name.trim()) {
-      throw new ServiceError('validation', { name: 'validation.nameRequired' });
-    }
+  async updateDeviceInfo(deviceId: string, patch: DeviceInfoPatch): Promise<void> {
+    const errs = validateInfoPatch(patch);
+    if (errs) throw new ServiceError('validation', errs);
     try {
       await update(
         ref(firebase.db, dev(deviceId, 'info')),
-        withoutUndefined({ name: patch.name?.trim(), tankLitres: patch.tankLitres }),
+        withoutUndefined({
+          name: patch.name?.trim(),
+          tankLitres: patch.tankLitres,
+          pumpWatts: patch.pumpWatts,
+          pricePaise: patch.pricePaise,
+        }),
       );
     } catch (e) {
       throw dbError(e);
@@ -274,6 +274,19 @@ export class FirebaseDeviceService implements DeviceService {
       orderByChild('at'),
       limitToLast(limit),
     );
+    return onValue(
+      q,
+      (s) => cb(parseEvents(s.val())),
+      () => cb([]),
+    );
+  }
+
+  subscribeEventsSince(
+    deviceId: string,
+    since: number,
+    cb: (events: DeviceEvent[]) => void,
+  ): Unsubscribe {
+    const q = query(ref(firebase.db, dev(deviceId, 'events')), orderByChild('at'), startAt(since));
     return onValue(
       q,
       (s) => cb(parseEvents(s.val())),
