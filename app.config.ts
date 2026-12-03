@@ -1,7 +1,6 @@
-// Extends app.json with the per-environment Firebase setup (docs/FIREBASE_SETUP.md).
-//   APP_ENV=development (default) → dev Firebase project, app id com.quantumclk.aquasense.dev
-//   APP_ENV=production            → production Firebase project, app id com.quantumclk.aquasense
-// The dev app has its own id so it installs next to the store app and never touches real homes.
+// Selects the matching Firebase project and app identity (docs/FIREBASE_SETUP.md).
+// Dev uses a separate Android/iOS ID so its Google OAuth signing fingerprint cannot conflict
+// with Production. Production keeps the store app ID.
 import { existsSync, readFileSync } from 'node:fs';
 
 import type { ConfigContext, ExpoConfig } from 'expo/config';
@@ -38,6 +37,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   return {
     ...config,
     name: production ? 'AquaSense' : 'AquaSense Dev',
+    scheme: production ? 'aquasense' : 'aquasense-dev',
     extra: { ...config.extra, googleWebClientId: googleWebClientId(androidFile) },
     slug: config.slug ?? 'aquasense',
     ios: {

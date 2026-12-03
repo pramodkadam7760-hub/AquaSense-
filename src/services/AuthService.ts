@@ -25,6 +25,8 @@ export type AuthErrorCode =
   | 'wrong_password'
   | 'too_many_requests'
   | 'network'
+  /** Android Google OAuth app configuration (for example, a missing or conflicting SHA). */
+  | 'google_setup'
   /** Deleting the account needs a fresh sign-in first. */
   | 'reauth_required'
   | 'unknown';

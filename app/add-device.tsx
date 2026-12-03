@@ -1,10 +1,10 @@
 // Add device — spec 7.2 (A1 scan/manual, A2 details, A3 claim, A4 Wi-Fi guide + wait).
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
 import { Screen, SubHeader } from '@/components/Screen';
@@ -74,12 +74,16 @@ function ScanLine() {
 export default function AddDeviceScreen() {
   const { t } = useTranslation();
   const { colors, typography, radius } = useTheme();
+  const { setupDeviceId } = useLocalSearchParams<{ setupDeviceId?: string }>();
+  const existingId = typeof setupDeviceId === 'string' && DEVICE_ID_RE.test(setupDeviceId)
+    ? setupDeviceId
+    : '';
   const { claimDevice } = useDeviceActions();
   const selectDevice = useAppStore((s) => s.setSelectedDevice);
   const [permission, requestPermission] = useCameraPermissions();
 
-  const [step, setStep] = useState<Step>('scan');
-  const [deviceId, setDeviceId] = useState('');
+  const [step, setStep] = useState<Step>(existingId ? 'wifi' : 'scan');
+  const [deviceId, setDeviceId] = useState(existingId);
   const [claim, setClaim] = useState('');
   const [scanError, setScanError] = useState<string | null>(null);
   const scanLock = useRef(false);
@@ -89,6 +93,8 @@ export default function AddDeviceScreen() {
   const [custom, setCustom] = useState('');
   const [claiming, setClaiming] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
+  const [portalError, setPortalError] = useState(false);
+  const [waitStart, setWaitStart] = useState(() => Date.now());
   const [fieldErrors, setFieldErrors] = useState<{
     deviceId?: string;
     claim?: string;
@@ -141,6 +147,7 @@ export default function AddDeviceScreen() {
     try {
       await claimDevice(deviceId, claim, name.trim() || t('addDevice.tankNameDefault'), litres);
       selectDevice(deviceId);
+      setWaitStart(Date.now());
       setStep('wifi');
     } catch (e) {
       setClaimError(t(`errors.${errorCode(e)}`));
@@ -151,11 +158,10 @@ export default function AddDeviceScreen() {
 
   // ---- A4 wait for the controller's first report
   const { state } = useDeviceState(step === 'wifi' ? deviceId : null);
-  const online = state?.updatedAt != null;
-  const [waitStart, setWaitStart] = useState(() => Date.now());
+  const online = state != null && (USE_MOCK || state.updatedAt >= waitStart);
   const [timedOut, setTimedOut] = useState(false);
   useEffect(() => {
-    if (step !== 'wifi' || online) return;
+    if (step !== 'wifi' || online || !USE_MOCK) return;
     const id = setTimeout(
       () => setTimedOut(true),
       Math.max(0, waitStart + WAIT_TIMEOUT_MS - Date.now()),
@@ -163,7 +169,7 @@ export default function AddDeviceScreen() {
     return () => clearTimeout(id);
   }, [step, online, waitStart]);
 
-  const ssid = `AquaSense-${deviceId.slice(-4)}`;
+  const ssid = `AquaSense-${deviceId.slice(4)}`;
   const stepIndex = step === 'wifi' ? 2 : step === 'details' ? 1 : 0;
   const title =
     step === 'wifi'
@@ -293,7 +299,7 @@ export default function AddDeviceScreen() {
 
       {step === 'wifi' && (
         <>
-          <GlassCard style={styles.gap}>
+          {!USE_MOCK && <GlassCard style={styles.gap}>
             {[
               { icon: 'gesture-tap-button' as const, text: t('addDevice.wifiStep1') },
               { icon: 'wifi' as const, text: t('addDevice.wifiStep2', { ssid }) },
@@ -305,9 +311,23 @@ export default function AddDeviceScreen() {
                 <Text style={[typography.body, styles.flex, { color: colors.text }]}>{s.text}</Text>
               </View>
             ))}
-          </GlassCard>
+            <AppButton
+              label={t('addDevice.openSetup')}
+              icon="open-in-new"
+              onPress={() => {
+                setPortalError(false);
+                void Linking.openURL('http://192.168.4.1').catch(() => setPortalError(true));
+              }}
+            />
+            <FieldMessage text={portalError ? t('addDevice.setupAddress') : null} />
+            <AppButton
+              label={t('addDevice.goHome')}
+              variant="outline"
+              onPress={() => router.dismissTo('/')}
+            />
+          </GlassCard>}
 
-          <GlassCard style={styles.center}>
+          {(USE_MOCK || online) && <GlassCard style={styles.center}>
             {online ? (
               <>
                 <MaterialCommunityIcons name="check-circle" size={48} color={colors.primary} />
@@ -347,7 +367,7 @@ export default function AddDeviceScreen() {
                 </Text>
               </>
             )}
-          </GlassCard>
+          </GlassCard>}
         </>
       )}
 

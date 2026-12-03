@@ -65,6 +65,7 @@ function googleErrorCode(e: unknown): AuthErrorCode {
     default:
       // e.g. DEVELOPER_ERROR (10): the app's SHA-1 is missing in Firebase (docs/FIREBASE_SETUP.md)
       if (__DEV__) console.warn('Google sign-in failed', e.code, e.message);
+      if (e.code === '10') return 'google_setup';
       return 'unknown';
   }
 }

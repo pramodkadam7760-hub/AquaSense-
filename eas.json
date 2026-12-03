@@ -9,12 +9,23 @@
       "distribution": "internal",
       "env": { "APP_ENV": "development", "EXPO_PUBLIC_USE_MOCK": "false" }
     },
-    "preview": {
+    "test": {
+      "channel": "test",
+      "environment": "development",
       "distribution": "internal",
       "android": { "buildType": "apk" },
+      "autoIncrement": true,
+      "env": { "APP_ENV": "development", "EXPO_PUBLIC_USE_MOCK": "false" }
+    },
+    "preview": {
+      "channel": "preview",
+      "distribution": "internal",
+      "android": { "buildType": "apk" },
+      "autoIncrement": true,
       "env": { "APP_ENV": "production", "EXPO_PUBLIC_USE_MOCK": "false" }
     },
     "production": {
+      "channel": "production",
       "autoIncrement": true,
       "env": { "APP_ENV": "production", "EXPO_PUBLIC_USE_MOCK": "false" }
     }

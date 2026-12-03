@@ -4,14 +4,17 @@ AquaSense uses **two Firebase projects**, so testing never touches real customer
 
 | | Development | Production |
 |---|---|---|
-| Firebase project | **AquaSense** (`aquasense-25a7c`) — set up 2026-11-30 | `aquasense-prod` (to create) |
+| Firebase project | **AquaSense** (`aquasense-25a7c`) — set up 2026-11-30 | **AquaSense Production** (`aquasense-prod`) — created 2026-12-01 |
 | App ID (Android package / iOS bundle) | `com.quantumclk.aquasense.dev` | `com.quantumclk.aquasense` |
 | Config files go in | `firebase/dev/` | `firebase/prod/` |
-| Used by | `eas build --profile development`, `npm run dev` | `preview` (pilot APK) and `production` (store) builds |
+| Used by | `development` and `test` build profiles; `npm run dev` | `production` (store) builds; the already-created `preview` APK is a production-backed internal build |
 
 **Done for the dev project (2026-11-30, via the Firebase CLI):** Realtime Database in Singapore
 (`https://aquasense-25a7c-default-rtdb.asia-southeast1.firebasedatabase.app`), rules published
-(`npx firebase-tools deploy --only database`), Android + iOS apps registered, config files in `firebase/dev/`.
+(`npx firebase-tools deploy --only database`), Android + iOS apps registered. The single-app test
+registrations (`com.quantumclk.aquasense`) and config files are retained in `firebase/dev-single/`
+for reference. Dev builds now use the `.dev` registrations/config files in `firebase/dev/`, which
+allow Google sign-in without conflicting with the Production app's signing certificate.
 Still manual in the console: Google sign-in provider, Android fingerprints, Apple provider (needs Apple Developer).
 
 **Plan: Spark (free).** Login is Google / Apple / email, which needs no Blaze. Claiming a tank needs no server
@@ -19,9 +22,11 @@ either (the database rules check the claim code, section 8). Later server work (
 on our own VPS with the Firebase Admin SDK instead of Cloud Functions.
 Move to Blaze only when the 100-connections limit gets close (roughly 60+ installed tanks).
 
-`app.config.ts` picks the right files from `APP_ENV`, which the EAS profiles set for you. The dev app is called
-"AquaSense Dev", so it can sit next to the store app on the same phone. The `firebase/` folder is in
-`.gitignore`.
+`app.config.ts` selects the Firebase project and app ID from `APP_ENV`: Dev builds install as
+**AquaSense Dev** (`com.quantumclk.aquasense.dev`), while Production builds use **AquaSense**
+(`com.quantumclk.aquasense`). Android treats these as separate apps, so remove the Dev app and
+install the Production app at release; data does not migrate between Firebase projects. The
+`firebase/` folder is in `.gitignore`.
 
 Mock mode (`EXPO_PUBLIC_USE_MOCK=true` in `.env`) needs none of this and still runs in Expo Go (`npm run phone`).
 
@@ -144,3 +149,25 @@ tank shows "Device offline" after a few minutes, and pump commands time out.
 - Put the reviewer email account from step 3 in the store submission notes.
 - **Delete account** is in More (Apple guideline 5.1.1(v)). It frees the user's tanks so they can be claimed again.
 - Register every production controller with `node tools/register-device.mjs <ID> --project <prod project>`.
+
+## 10. App updates after installing the update-enabled APK
+
+Install the internal `test` APK once to enable Expo Update for the test app. The app checks
+on launch, downloads a compatible update in the background, and uses it on the next launch. The
+installed app can still open offline. The `test` channel serves the AquaSense test APK; the
+`production` channel serves Play Store builds. The older `preview` APK was built against production
+Firebase and is not the test target.
+
+Publish an Android test update from a workspace with the same `firebase/dev/google-services.json`
+as the test build:
+
+```sh
+npx eas-cli@latest update \
+  --channel test --environment development --platform android --message "Describe the app change"
+```
+
+The `test` build uses `APP_ENV=development` and `EXPO_PUBLIC_USE_MOCK=false`; the `production` build
+uses `APP_ENV=production` and `EXPO_PUBLIC_USE_MOCK=false`. Keep the Firebase config aligned with
+the target build. For compatible Play Store builds, use `--channel production --environment production`.
+The fingerprint policy prevents updates from loading on a different native runtime. Native changes
+require a new APK or Play Store build. Controller firmware is updated separately.

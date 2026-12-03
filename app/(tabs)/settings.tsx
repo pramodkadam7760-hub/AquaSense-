@@ -27,7 +27,7 @@ import { useDeviceState } from '@/hooks/useDeviceState';
 import { useNow } from '@/hooks/useNow';
 import { isOffline } from '@/lib/level';
 import { LIMITS, validateConfigPatch, validateTankLitres } from '@/lib/validation';
-import { AuthError, ServiceError, errorCode } from '@/services';
+import { AuthError, ServiceError, USE_MOCK, errorCode } from '@/services';
 import { useAppStore, type LanguagePref, type ThemePref } from '@/store/appStore';
 import { showToast } from '@/store/toastStore';
 import { useTheme } from '@/theme';
@@ -306,6 +306,14 @@ export default function SettingsScreen() {
             icon="tune-vertical"
             label={t('settings.advanced')}
             onPress={() => setConfirm('advanced')}
+          />
+        )}
+        {deviceId && !USE_MOCK && (
+          <Row
+            tint={tint}
+            icon="wifi"
+            label={t('addDevice.wifiTitle')}
+            onPress={() => router.push({ pathname: '/add-device', params: { setupDeviceId: deviceId } })}
           />
         )}
         <Row

@@ -147,9 +147,11 @@ export default function LoginScreen() {
         <View style={styles.hero}>
           <Logo size={76} style={styles.logo} />
           <Wordmark size={34} onBlue />
-          <Text style={[typography.body, { color: colors.textOnBlueSoft }]}>
-            {t('auth.subtitle')}
-          </Text>
+          <View style={styles.subtitle}>
+            <Text style={[typography.body, { color: colors.textOnBlue }]}>
+              {t('auth.subtitle')}
+            </Text>
+          </View>
         </View>
 
         <GlassCard style={styles.form} radius={26}>
@@ -235,6 +237,13 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   content: { flexGrow: 1, paddingTop: 40, gap: 20 },
   hero: { gap: 12, paddingHorizontal: 8 },
+  subtitle: {
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(20, 33, 61, 0.76)',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
   logo: { borderRadius: 22, boxShadow: '0px 12px 28px rgba(0, 90, 160, 0.30)' },
   form: { gap: 14 },
   provider: {

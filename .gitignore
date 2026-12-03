@@ -52,3 +52,8 @@ google-services.json
 GoogleService-Info.plist
 firebase-admin*.json
 service-account*.json
+
+# Private business documents (repo is public) — kept on this Mac only
+/docs/INVESTOR_PITCH_AQUASENSE.md
+/reports/
+/research_notes/

@@ -67,6 +67,9 @@
 #include <LoRa.h>
 #include <Preferences.h>
 #include <esp_task_wdt.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <esp_random.h>
 
 // ============================================================================
 //  HARDWARE CONFIGURATION
@@ -79,7 +82,7 @@
 // Set to the value that worked in your bulb test:
 //   true  = relay turns ON when IN = LOW
 //   false = relay turns ON when IN = HIGH
-#define RELAY_ACTIVE_LOW  true
+#define RELAY_ACTIVE_LOW  false
 
 // ============================================================================
 //  RADIO CONFIGURATION  (must match the Tank Node exactly)
@@ -97,7 +100,7 @@
 // ============================================================================
 //  FIXED PRODUCT CONSTANTS
 // ============================================================================
-#define FW_VERSION              "1.1.1"
+#define FW_VERSION              "1.2.0"
 #define SENSOR_BLIND_ZONE_CM    20.0f     // AJ-SR04M cannot see closer than this
 #define START_CONFIRM_COUNT     2         // consecutive low readings before start
 #define STOP_CONFIRM_COUNT      2         // consecutive full readings before stop
@@ -556,7 +559,12 @@ StartResult requestStart(const char* why) {
 }
 
 // Called for every accepted packet from the paired Tank Node
+float setupDistanceCm = NAN;
+unsigned long setupReadingMs = 0;
+
 void onReading(float distanceCm) {
+  setupDistanceCm = distanceCm;
+  setupReadingMs = millis();
   float pct = distanceToLevel(distanceCm);
   if (isnan(pct)) {
     // No echo / impossible distance. A single miss is common with ultrasonic
@@ -933,6 +941,7 @@ void printHelp() {
     "\nAquaSense commands:\n"
     "  setup                  guided installation (required before first use)\n"
     "  install                installation checklist + live reading\n"
+    "  provision <id> <key>   factory: label ID and 16 lowercase hex hotspot characters\n"
     "  pair                   listen 3 min, then switch the Tank Node OFF and ON\n"
     "  pair <id> | unpair     pair by the ID on the node label / forget the node\n"
     "  watch [min] | watch off  fast readings every 3 s for testing (default 10 min)\n"
@@ -1263,6 +1272,8 @@ bool applySetting(const String& key, float val) {
   return true;
 }
 
+#include "phone_setup.h"
+
 void handleCommand(String line) {
   line.trim();
   line.toLowerCase();
@@ -1278,6 +1289,7 @@ void handleCommand(String line) {
   else if (cmd == "config")  printConfig();
   else if (cmd == "log")     printEventLog();
   else if (cmd == "install") printInstall();
+  else if (cmd == "provision") provisionPhoneSetup(rest);
   else if (cmd == "set") {
     int sp2 = rest.indexOf(' ');
     if (sp2 < 0) { LOG("[CLI] Usage: set <key> <value>"); return; }
@@ -1452,6 +1464,7 @@ void setup() {
   watchdogInit();
   radioRestart("boot");
   lastPacketMs = millis();
+  startPhoneSetup();
 
   if (state == State::SETUP) {
     Serial.println(F("\n****************************************************"));
@@ -1473,6 +1486,7 @@ void loop() {
   radioService();
   tickStateMachine();
   cliService();
+  servicePhoneSetup();
 
   if (millis() - lastStatusMs >= STATUS_PRINT_MS) {
     lastStatusMs = millis();

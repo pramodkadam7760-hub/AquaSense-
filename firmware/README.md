@@ -158,7 +158,33 @@ States: `SETUP → STARTUP_DELAY → IDLE → RUNNING → RESTING → IDLE`, wit
   - **MAX_RUN** latches. A latched fault survives a power cut and needs `reset`.
 - **After a power cut:** waits `restore` seconds (default 60). It resumes an interrupted fill if the tank is still below STOP.
 
-Still to come (Wi-Fi stage): Firebase sync with the app, fill schedules and pause windows, and OTA updates.
+### Phone setup (controller v1.2.0)
+
+At the factory or on the bench, flash the controller, read the sensor ID from the tank node's
+Serial output, and pair by exact ID (`pair <sensor ID>`). Verify that the expected sensor reports
+and leave the controller uncommissioned. For each kit:
+
+1. Assign a unique controller ID (`AQS-` followed by six hex characters) and register it with
+   `tools/register-device.mjs` in the intended Firebase project. Put the controller ID and claim
+   code in the label QR so **Add Device** can claim it.
+2. Generate a separate per-device hotspot password (`openssl rand -hex 8`). In the controller's
+   Serial console, run `provision AQS-0A1B2C <hotspot password>` using the actual assigned ID.
+   Print the setup password on the same controller label. Do not reuse the claim code as this password.
+3. On the customer's phone, scan the label in AquaSense. Join `AquaSense-0A1B2C` using the setup
+   password and open `http://192.168.4.1` in the browser (or tap **Open controller setup** in the app).
+   Enter the name and password of the home 2.4 GHz network. The page tests the Wi-Fi connection
+   before storing the credentials.
+4. On the same page, confirm the factory-paired sensor is reporting, enter the empty/full distances
+   and estimated fill time, and save. Automatic refill is opt-in. Close the hotspot, reconnect the
+   phone to home Wi-Fi, and return to the app. The hotspot also times out after 15 minutes.
+
+To change routers, power-cycle the controller when the pump is off and open the setup page again
+from **More → Connect to Wi-Fi**. A Wi-Fi change does not overwrite calibration. Tank control does
+not depend on Wi-Fi. The ESP32 setup page currently uses English. Before installing on a live pump,
+bench-test joining, wrong passwords, sensor loss, calibration, automatic refill and a reboot.
+
+Still to come: Firebase sync with the app (home Wi-Fi connection alone does not enable remote
+control), fill schedules and pause windows, and OTA updates.
 
 ---
 
