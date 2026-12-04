@@ -23,6 +23,7 @@ import type {
 } from '@/types/aquasense';
 import { DEFAULT_CONFIG } from '@/lib/defaults';
 import { clamp, distanceFromLevel, motorOnRejection } from '@/lib/level';
+import { schedulesKey } from '@/lib/scheduleText';
 import { addDays, hhmmToMinutes, istParts, istStartOfDay } from '@/lib/time';
 import { isInPauseWindow, maxRunForFill, validateTankSetup } from '@/lib/validation';
 
@@ -45,7 +46,7 @@ export const SIM = {
   nodeRssi: -96,
   nodeSnr: 7.5,
   wifiRssi: -62,
-  fw: '1.1.0-sim',
+  fw: '1.7.0-sim',
   model: 'AquaSense 7K',
   maxEvents: 500,
 } as const;
@@ -57,6 +58,8 @@ export interface SimHidden {
   bootAt: number;
   lastTickAt: number;
   lastScheduleMinute: number | null;
+  /** Fill schedule id → IST date it last ran or was skipped (each runs at most once a day). */
+  scheduleRuns?: Record<string, string>;
   /** Newly claimed device that has not been connected to Wi-Fi yet. */
   awaitingSetup: boolean;
   deviceOffline: boolean;
@@ -354,22 +357,59 @@ export function tick(w: SimWorld, now: number): void {
   if (cloudReachable(w)) publish(w, now);
 }
 
+/** Same rules as the controller (firmware schedules.h). */
+export const SCHEDULE_GRACE_MIN = 10; // a fill may wait this long for rest / start-up / sensor
+export const SCHEDULE_NEAR_FULL_PCT = 5; // skip when the level is this close to Stop
+
+/**
+ * Fill schedules, checked once a minute (spec section 9). A due fill starts if it can; it skips
+ * at once for a final reason (already running, fault, tank full or nearly full, pause window) and
+ * waits up to SCHEDULE_GRACE_MIN minutes for a passing one (rest time, start-up delay, sensor
+ * offline, level unknown). Each schedule runs at most once a day; missed fills are not run later.
+ */
 function runSchedules(w: SimWorld, now: number): void {
-  const { day, minute } = istParts(now);
+  const runs = (w.hidden.scheduleRuns ??= {});
+  const s = w.live;
+  const cfg = w.appliedConfig;
+  const { minute } = istParts(now);
   for (const sc of w.appliedSchedules) {
-    if (sc.type !== 'fill' || !sc.enabled || !sc.time || !sc.days.includes(day)) continue;
-    if (hhmmToMinutes(sc.time) !== minute) continue;
-    const reason = motorOnRejection(w.live, w.appliedConfig, now, pauseNow(w, now));
-    if (reason) {
+    if (sc.type !== 'fill' || !sc.enabled || !sc.time) continue;
+    // a fill at 23:55 may still be waiting just after midnight: look at yesterday too
+    for (const back of [0, 1]) {
+      const late = minute + back * 1440 - hhmmToMinutes(sc.time);
+      if (late < 0 || late >= SCHEDULE_GRACE_MIN) continue;
+      const { day, dateKey } = istParts(now - back * 86_400_000);
+      if (!sc.days.includes(day) || runs[sc.id] === dateKey) continue;
+      if (!s.setupDone) {
+        runs[sc.id] = dateKey; // not set up: the pump never runs, nothing to report
+        continue;
+      }
+      let skip: RejectReason | null = null;
+      let wait: RejectReason | null = null;
+      if (s.motorOn) skip = 'already_running';
+      else if (s.mode === 'FAULT') skip = 'fault';
+      else if (s.levelPct != null && s.levelPct >= cfg.stopPct - SCHEDULE_NEAR_FULL_PCT) {
+        skip = 'tank_full';
+      } else if (pauseNow(w, now)) skip = 'pause_window';
+      else if (s.mode === 'STARTUP_DELAY') wait = 'startup_delay';
+      else if (s.mode === 'RESTING' && s.restEndsAt != null && s.restEndsAt > now) wait = 'resting';
+      else if (!s.nodeOnline) wait = 'node_offline';
+      else if (s.levelPct == null) wait = 'level_unknown';
+
+      if (!skip && !wait) {
+        runs[sc.id] = dateKey;
+        startMotor(w, 'schedule', now, sc.id);
+        continue;
+      }
+      if (wait && late < SCHEDULE_GRACE_MIN - 1) continue; // try again next minute
+      runs[sc.id] = dateKey;
       pushEvent(w, {
         type: 'schedule_skipped',
         at: now,
         scheduleId: sc.id,
-        skipReason: reason,
-        levelPct: w.live.levelPct,
+        skipReason: (skip ?? wait) as RejectReason,
+        levelPct: s.levelPct,
       });
-    } else {
-      startMotor(w, 'schedule', now, sc.id);
     }
   }
 }
@@ -393,6 +433,7 @@ function publish(w: SimWorld, now: number): void {
     w.appliedSchedules = w.schedules.map((x) => ({ ...x, days: [...x.days] }));
     force = true;
   }
+  w.live.schedulesKey = schedulesKey(w.appliedSchedules); // "saved on the controller" in the app
   if (w.pendingEvents.length) {
     w.events.push(...w.pendingEvents);
     w.pendingEvents = [];

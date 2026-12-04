@@ -105,7 +105,35 @@ describe('schedule rules', () => {
     );
     expect(validateScheduleSet(fill(), existing).ok).toBe(false);
     // editing one of the 8 is fine
-    expect(validateScheduleSet(fill(), existing, 's3').ok).toBe(true);
+    expect(validateScheduleSet(fill({ time: '03:15' }), existing, 's3').ok).toBe(true);
+  });
+
+  it('switched-on fill times on a shared day must be at least 30 minutes apart', () => {
+    const existing = [saved(fill({ time: '06:00', days: [1, 2, 3] }), 'a')];
+    const at = (time: string, days = [1]) => validateScheduleSet(fill({ time, days }), existing);
+    expect(at('06:00').ok).toBe(false); // same time
+    expect(at('06:20').ok).toBe(false);
+    expect(at('05:40').ok).toBe(false);
+    const r = at('06:29');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors.time).toBe('validation.fillTooClose');
+    expect(at('06:30').ok).toBe(true);
+    expect(at('06:00', [4, 5]).ok).toBe(true); // different days
+    // editing the same schedule never clashes with itself
+    expect(validateScheduleSet(fill({ time: '06:10', days: [1] }), existing, 'a').ok).toBe(true);
+    // a switched-off fill does not count, and saving one switched off is allowed
+    const off = [saved(fill({ time: '06:00', days: [1], enabled: false }), 'b')];
+    expect(validateScheduleSet(fill({ time: '06:05', days: [1] }), off).ok).toBe(true);
+    expect(
+      validateScheduleSet(fill({ time: '06:05', days: [1], enabled: false }), existing).ok,
+    ).toBe(true);
+  });
+
+  it('fill gap also works across midnight and the end of the week', () => {
+    const late = [saved(fill({ time: '23:50', days: [7] }), 'z')]; // Sunday night
+    expect(validateScheduleSet(fill({ time: '00:10', days: [1] }), late).ok).toBe(false);
+    expect(validateScheduleSet(fill({ time: '00:20', days: [1] }), late).ok).toBe(true);
+    expect(validateScheduleSet(fill({ time: '00:10', days: [3] }), late).ok).toBe(true);
   });
 
   it('pause windows on the same day must not overlap (incl. across midnight)', () => {

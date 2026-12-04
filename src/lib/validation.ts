@@ -32,6 +32,7 @@ export const LIMITS = {
   pricePaiseMax: 5000, // ₹0–50 per unit (₹0: free units)
   schedulesMax: 8,
   labelMax: 30,
+  fillGapMin: 30, // fill times on the same day must be at least this far apart
   fillMinMin: 4, // tank setup: minutes to fill an empty tank (same as the controller)
   fillMinMax: 160,
 } as const;
@@ -290,8 +291,28 @@ export function fillInsidePause(
 }
 
 /**
- * Validate a schedule against the rest of the device's schedules:
- * max 8, and pause windows must not overlap each other.
+ * Do two fill times run within `LIMITS.fillGapMin` minutes of each other on some day? Compared on a
+ * circular week, so 23:50 Monday and 00:10 Tuesday are 20 minutes apart.
+ */
+export function fillsTooClose(
+  a: Pick<ScheduleInput, 'days' | 'time'>,
+  b: Pick<ScheduleInput, 'days' | 'time'>,
+): boolean {
+  if (!a.time || !b.time) return false;
+  const ma = hhmmToMinutes(a.time);
+  const mb = hhmmToMinutes(b.time);
+  return a.days.some((da) =>
+    b.days.some((db) => {
+      const diff = Math.abs((da - 1) * 1440 + ma - ((db - 1) * 1440 + mb));
+      return Math.min(diff, WEEK - diff) < LIMITS.fillGapMin;
+    }),
+  );
+}
+
+/**
+ * Validate a schedule against the rest of the device's schedules: max 8, pause windows must not
+ * overlap each other, and switched-on fill times must be at least 30 minutes apart (two fills that
+ * close would only make the second one skip, because the tank is still full or the pump resting).
  * `editingId` is the id of the schedule being replaced (if editing).
  */
 export function validateScheduleSet(
@@ -308,6 +329,10 @@ export function validateScheduleSet(
   if (input.type === 'pause') {
     const clash = others.some((s) => s.type === 'pause' && pausesOverlap(input, s));
     if (clash) return { ok: false, errors: { _: 'validation.pauseOverlap' } };
+  }
+  if (input.type === 'fill' && input.enabled) {
+    const clash = others.some((s) => s.type === 'fill' && s.enabled && fillsTooClose(input, s));
+    if (clash) return { ok: false, errors: { time: 'validation.fillTooClose' } };
   }
   return base;
 }

@@ -100,7 +100,7 @@
 // ============================================================================
 //  FIXED PRODUCT CONSTANTS
 // ============================================================================
-#define FW_VERSION              "1.6.0"
+#define FW_VERSION              "1.7.0"
 #define SENSOR_BLIND_ZONE_CM    20.0f     // AJ-SR04M cannot see closer than this
 #define START_CONFIRM_COUNT     2         // consecutive low readings before start
 #define STOP_CONFIRM_COUNT      2         // consecutive full readings before stop
@@ -292,6 +292,7 @@ void printEventLog() {
 }
 
 #include "cloud_sync.h"     // Firebase sync for the app (network work runs on core 0)
+#include "schedules.h"      // fill schedules from the app, run here even without internet
 
 const char* stateName(State s) {
   switch (s) {
@@ -959,6 +960,7 @@ void printHelp() {
     "  pair <id> | unpair     pair by the ID on the node label / forget the node\n"
     "  watch [min] | watch off  fast readings every 3 s for testing (default 10 min)\n"
     "  status | config | log  live status / settings / last 30 events\n"
+    "  schedules | clock      fill times from the app / the controller's clock (IST)\n"
     "  set full <cm>          distance sensor->water when tank FULL\n"
     "  set empty <cm>         distance sensor->water when tank EMPTY\n"
     "  set start <pct>        motor starts at or below this level\n"
@@ -1321,6 +1323,7 @@ void handleCommand(String line) {
   else if (cmd == "status")  printStatus();
   else if (cmd == "config")  printConfig();
   else if (cmd == "log")     printEventLog();
+  else if (cmd == "schedules" || cmd == "clock") printSchedules();
   else if (cmd == "install") printInstall();
   else if (cmd == "provision") provisionPhoneSetup(rest);
   else if (cmd == "set") {
@@ -1446,6 +1449,7 @@ void setup() {
   prefs.begin("aquasense", false);
   loadConfig();
   printConfig();
+  schedulesLoad();
   cloudBegin();
   cloudEventSimple("device_boot");
 
@@ -1510,6 +1514,7 @@ void loop() {
   esp_task_wdt_reset();
   radioService();
   tickStateMachine();
+  schedulesService();
   cloudService();
   cliService();
   servicePhoneSetup();

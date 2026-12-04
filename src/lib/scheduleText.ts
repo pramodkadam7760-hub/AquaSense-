@@ -94,3 +94,16 @@ export function nextFill(t: Translate, schedules: Schedule[], now: number): Next
         : dayShort(t, ((day - 1 + dayOffset) % 7) + 1);
   return { inMin: next, time: hhmmTo12h(minutesToHhmm(at % 1440)), dayOffset, when };
 }
+
+/**
+ * Key of a schedule list: "<entries>:<newest updatedAt>". The controller (fw 1.7.0+) reports the
+ * same key for the schedules it holds in `state.schedulesKey`, so equal keys = saved on the
+ * controller. An empty list is "0:0".
+ */
+export function schedulesKey(schedules: Pick<Schedule, 'updatedAt'>[]): string {
+  const newest = schedules.reduce((m, s) => Math.max(m, s.updatedAt || 0), 0);
+  return `${schedules.length}:${newest}`;
+}
+
+/** First controller firmware that runs schedules. */
+export const SCHEDULES_MIN_FW = '1.7.0';

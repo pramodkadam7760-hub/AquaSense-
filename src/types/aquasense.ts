@@ -51,6 +51,8 @@ export interface DeviceState {
   fw: string;
   /** False until the tank has been set up (in the app or on the controller's setup page). */
   setupDone: boolean;
+  /** Key of the fill schedules the controller holds ("<entries>:<newest updatedAt>", fw 1.7.0+). */
+  schedulesKey?: string | null;
   /** Controller firmware update in progress or just finished (firmware 1.5.0+). */
   ota?: OtaState;
   updatedAt: number; // controller writes on every change and every 60 s

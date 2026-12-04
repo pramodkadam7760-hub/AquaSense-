@@ -87,7 +87,8 @@
     "fillMinRange": "Fill time: 4–160 min",
     "pumpWattsRange": "Pump power must be between 100 and 5000 W",
     "pumpRequired": "Pick your pump size or type its watts",
-    "priceRange": "Price must be between ₹0 and ₹50 per unit"
+    "priceRange": "Price must be between ₹0 and ₹50 per unit",
+    "fillTooClose": "Fill times on the same day must be at least 30 minutes apart"
   },
   "time": {
     "justNow": "just now",
@@ -346,7 +347,13 @@
     "nextSub": "Next fill {{time}} · {{when}}",
     "fillTimes": "Fill times",
     "countOf": "{{n}} of {{max}}",
-    "notSet": "Not set"
+    "notSet": "Not set",
+    "sync": {
+      "saved": "Saved on the controller. Fills run even without internet.",
+      "sending": "Sending to the controller…",
+      "offline": "Controller offline. Your changes are sent when it is back online.",
+      "oldFirmware": "Update the controller to {{fw}} to run schedules (More → Help & about)."
+    }
   },
   "history": {
     "chartA11y": "{{day}}: {{min}} minutes",

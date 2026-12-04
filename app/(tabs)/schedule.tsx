@@ -15,11 +15,22 @@ import { HeaderButton, Screen, TabHeader } from '@/components/Screen';
 import { GlassCard } from '@/components/liquid/GlassCard';
 import { AppButton, AppSwitch, IconTile } from '@/components/ui';
 import { useSelectedDevice } from '@/hooks/useDevices';
+import { useDeviceState } from '@/hooks/useDeviceState';
 import { useNow } from '@/hooks/useNow';
 import { useSchedules } from '@/hooks/useSchedules';
-import { dayCompact, daysSummary, nextFill, scheduleSummary } from '@/lib/scheduleText';
+import { isOffline } from '@/lib/level';
+import {
+  SCHEDULES_MIN_FW,
+  dayCompact,
+  daysSummary,
+  nextFill,
+  scheduleSummary,
+  schedulesKey,
+} from '@/lib/scheduleText';
 import { hhmmTo12h, hhmmToMinutes, istParts } from '@/lib/time';
 import { LIMITS } from '@/lib/validation';
+import { compareVersions } from '@/lib/version';
+import { ServiceError } from '@/services';
 import { showToast } from '@/store/toastStore';
 import { font, useTheme } from '@/theme';
 import type { Schedule } from '@/types/aquasense';
@@ -58,6 +69,7 @@ export default function ScheduleScreen() {
   const now = useNow(30_000);
   const { deviceId } = useSelectedDevice();
   const { schedules, setEnabled, remove } = useSchedules(deviceId);
+  const { state } = useDeviceState(deviceId);
   const [toDelete, setToDelete] = useState<Schedule | null>(null);
 
   const sorted = schedules.filter((s) => s.type === 'fill').sort((a, b) => sortKey(a) - sortKey(b));
@@ -77,9 +89,28 @@ export default function ScheduleScreen() {
   const toggle = async (s: Schedule, v: boolean) => {
     try {
       await setEnabled(s, v);
-    } catch {
-      showToast(t('errors.unknown'), 'error');
+    } catch (e) {
+      // e.g. switching on a fill less than 30 minutes from another one
+      const msg = e instanceof ServiceError && e.fields ? Object.values(e.fields)[0] : undefined;
+      showToast(msg ? t(msg) : t('errors.unknown'), 'error');
     }
+  };
+
+  // Does the controller hold these schedules? (fw 1.7.0+ reports the key of the ones it has)
+  type Sync = 'saved' | 'sending' | 'offline' | 'oldFirmware';
+  const sync: Sync | null = (() => {
+    if (!deviceId || !state) return null;
+    const key = schedulesKey(schedules);
+    if (schedules.length === 0 && (state.schedulesKey ?? '0:0') === key) return null;
+    if (state.fw && compareVersions(state.fw, SCHEDULES_MIN_FW) < 0) return 'oldFirmware';
+    if (state.schedulesKey === key) return 'saved';
+    return isOffline(state, now) ? 'offline' : 'sending';
+  })();
+  const syncLook = {
+    saved: { icon: 'check-circle' as const, color: colors.success },
+    sending: { icon: 'progress-upload' as const, color: colors.textMuted },
+    offline: { icon: 'wifi-off' as const, color: colors.warning },
+    oldFirmware: { icon: 'update' as const, color: colors.warning },
   };
 
   const confirmDelete = async () => {
@@ -101,12 +132,7 @@ export default function ScheduleScreen() {
           sub={next ? t('schedule.nextSub', { time: next.time, when: next.when }) : undefined}
           right={
             deviceId ? (
-              <HeaderButton
-                icon="plus"
-                label={t('schedule.add')}
-                onPress={add}
-                filled={violet}
-              />
+              <HeaderButton icon="plus" label={t('schedule.add')} onPress={add} filled={violet} />
             ) : undefined
           }
         />
@@ -143,11 +169,31 @@ export default function ScheduleScreen() {
           </Text>
           {next && (
             <Text style={[typography.bodyStrong, { color: violet }]}>
-              {next.dayOffset === 0 ? next.when : `${next.when} · ${t('schedule.inHours', { h: Math.floor(next.inMin / 60), m: next.inMin % 60 })}`}
+              {next.dayOffset === 0
+                ? next.when
+                : `${next.when} · ${t('schedule.inHours', { h: Math.floor(next.inMin / 60), m: next.inMin % 60 })}`}
             </Text>
           )}
           <DayStrip times={todayTimes} nowMinute={minute} color={violet} />
         </GlassCard>
+      )}
+
+      {sync && (
+        <View
+          style={styles.sync}
+          accessible
+          accessibilityLiveRegion="polite"
+          accessibilityLabel={t(`schedule.sync.${sync}`, { fw: SCHEDULES_MIN_FW })}
+        >
+          <MaterialCommunityIcons
+            name={syncLook[sync].icon}
+            size={18}
+            color={syncLook[sync].color}
+          />
+          <Text style={[typography.caption, styles.flex, { color: syncLook[sync].color }]}>
+            {t(`schedule.sync.${sync}`, { fw: SCHEDULES_MIN_FW })}
+          </Text>
+        </View>
       )}
 
       {sorted.length > 0 && (
@@ -189,17 +235,16 @@ export default function ScheduleScreen() {
               <GlassCard style={styles.item} enter={idx + 1}>
                 <View style={styles.flex}>
                   <Text
-                    style={[typography.title, { color: s.enabled ? colors.text : colors.textMuted }]}
+                    style={[
+                      typography.title,
+                      { color: s.enabled ? colors.text : colors.textMuted },
+                    ]}
                     numberOfLines={1}
                     adjustsFontSizeToFit
                   >
                     {hhmmTo12h(s.time ?? '00:00')}
                   </Text>
-                  <View
-                    style={styles.days}
-                    accessible
-                    accessibilityLabel={daysSummary(t, s.days)}
-                  >
+                  <View style={styles.days} accessible accessibilityLabel={daysSummary(t, s.days)}>
                     {[1, 2, 3, 4, 5, 6, 7].map((d) => {
                       const on = s.days.includes(d);
                       return (
@@ -218,7 +263,7 @@ export default function ScheduleScreen() {
                               { color: on && s.enabled ? violet : colors.textMuted },
                             ]}
                           >
-                             {dayCompact(t, d)}
+                            {dayCompact(t, d)}
                           </Text>
                         </View>
                       );
@@ -257,11 +302,18 @@ const styles = StyleSheet.create({
   centerSelf: { alignSelf: 'center' },
   centerText: { textAlign: 'center' },
   stretch: { alignSelf: 'stretch' },
+  sync: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 6 },
   listHead: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, marginTop: 4 },
   swipe: { overflow: 'visible' },
   item: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   days: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 6 },
-  dayDot: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  dayDot: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   dayText: { fontSize: 10, ...font('700') },
   deleteBtn: { flex: 1, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
   deleteAction: {

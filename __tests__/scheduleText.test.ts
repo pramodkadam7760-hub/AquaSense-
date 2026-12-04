@@ -1,4 +1,5 @@
 import { minutesToNextFill } from '@/lib/scheduleText';
+import { schedulesKey as keyOf } from '@/lib/scheduleText';
 import type { Schedule } from '@/types/aquasense';
 
 // 2026-11-23 is a Monday. 00:00 IST = 2026-11-22T18:30:00Z.
@@ -39,5 +40,14 @@ describe('minutesToNextFill', () => {
       pause('22:00', '05:30', [1, 2, 3, 4, 5, 6, 7]),
     ];
     expect(minutesToNextFill(s, at(0, 8))).toBeNull();
+  });
+});
+
+describe('schedulesKey', () => {
+  it('is "<entries>:<newest updatedAt>", "0:0" for none (same as the controller)', () => {
+    expect(keyOf([])).toBe('0:0');
+    expect(keyOf([{ updatedAt: 5 }, { updatedAt: 1764812345678 }, { updatedAt: 9 }])).toBe(
+      '3:1764812345678',
+    );
   });
 });

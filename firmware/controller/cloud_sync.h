@@ -6,8 +6,11 @@
 // tools/register-device.mjs, stored here by `provision`) and uses the Realtime Database REST API:
 //   writes  state (on every change and every 60 s), events, command answers, info/fw,
 //           and its own settings after a local change (setup page, Serial `set`, wizard)
-//   reads   settings (every 30 s; changes made in the app are checked, then applied)
+//   reads   settings and fill schedules (every 30 s; changes made in the app are checked, then
+//           applied; schedules are kept in flash and run by schedules.h even without internet)
 //           commands (live stream, answered within about 2 s)
+// It also sets the controller's clock: internet time (NTP, started in schedules.h), or else the
+// Firebase server time taken from each state write.
 //
 // Pump safety never waits for the network. All network work runs in its own FreeRTOS task on
 // core 0. The control loop on core 1 only swaps small structs with it:
@@ -20,6 +23,8 @@
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+#include <sys/time.h>
+#include <time.h>
 #include "cloud_config.h"   // not in git: copy cloud_config.example.h
 
 #define CLOUD_STATE_HEARTBEAT_MS   60000UL   // the app shows "offline" after 180 s without a write
@@ -33,6 +38,8 @@
 #define CLOUD_RETRY_MAX_MS        300000UL
 #define CLOUD_STREAM_MAX_LINE      16384     // bigger stream messages are skipped
 #define CLOUD_MODEL                "AquaSense"
+#define CLOCK_VALID_AFTER          1735689600L   // 2025-01-01: an earlier clock was never set
+#define SCHED_MAX                  8             // same limit as the app
 
 // Root certificates built into the ESP32 core (same set as the IDF default bundle)
 extern const uint8_t x509_crt_bundle_start[] asm("_binary_x509_crt_bundle_start");
@@ -66,7 +73,18 @@ struct CloudEvent {
   const char* fault;         // fault_raised / fault_cleared
   uint16_t    battMv;        // node_battery_low
   const char* fw;            // firmware_updated (new version)
+  const char* skipReason;    // schedule_skipped (app RejectReason)
+  char        scheduleId[24];// schedule_skipped / motor_on by schedule
 };
+
+// Fill schedules from the app (spec section 9). Pause windows are not offered in the app, so
+// only `fill` entries are kept. `key` = "<entries>:<newest updatedAt>", the same key the app
+// works out from its list: the app shows "Saved on the controller" when they match.
+struct SchedEntry { char id[24]; uint8_t days; uint16_t minute; bool enabled; };   // days: bit0 = Monday
+struct SchedTable { uint8_t count; SchedEntry s[SCHED_MAX]; char key[24]; };
+static SchedTable schedTable = {};                   // core 1 (schedules.h); loaded from flash
+char schedFiredId[24] = "";                          // schedule that started the pump last
+void schedulesApply(const SchedTable& t);            // schedules.h
 
 // Everything the app's `state` needs (spec DeviceState)
 struct CloudSnapshot {
@@ -83,6 +101,7 @@ struct CloudSnapshot {
   uint16_t    battMv;                 // 0 = no battery fitted
   int16_t     rssi;
   float       snr;
+  char        schedulesKey[24];       // key of the schedules held in flash ("" = none received yet)
 };
 
 static portMUX_TYPE   cloudLock = portMUX_INITIALIZER_UNLOCKED;
@@ -91,7 +110,7 @@ static CloudSettings  cloudLocal = {};               // core 1 writes, core 0 re
 static bool           cloudLocalSet = false;         // cfg.commissioned: only a set-up controller shares settings
 static bool           cloudReady = false;            // cloudSnap / cloudLocal filled at least once
 static QueueHandle_t  cloudEvents = nullptr, cloudCommands = nullptr,
-                      cloudAnswers = nullptr, cloudAppSettings = nullptr;
+                      cloudAnswers = nullptr, cloudAppSettings = nullptr, cloudAppSchedules = nullptr;
 static volatile bool  cloudPublishWanted = false;    // core 1 -> core 0: send local settings
 static volatile bool  cloudDirty = false;            // local settings changed, not yet sent
 static volatile bool  cloudDirtySent = false;        // core 0 -> core 1: clear the flash flag
@@ -188,7 +207,15 @@ static void cloudQueueEvent(const CloudEvent& e) {
   if (cloudEvents) xQueueSend(cloudEvents, &e, 0);    // never blocks; full queue = dropped
 }
 void cloudEventMotorOn(float levelPct, const char* reason) {
-  cloudQueueEvent({ "motor_on", millis(), levelPct, reason, nullptr, 0, nullptr, 0 });
+  CloudEvent e = { "motor_on", millis(), levelPct, reason, nullptr, 0, nullptr, 0 };
+  if (!strcmp(reason, "schedule")) strlcpy(e.scheduleId, schedFiredId, sizeof(e.scheduleId));
+  cloudQueueEvent(e);
+}
+void cloudEventScheduleSkipped(const char* scheduleId, const char* reason) {
+  CloudEvent e = { "schedule_skipped", millis(), lastLevelPct, nullptr, nullptr, 0, nullptr, 0 };
+  e.skipReason = reason;
+  strlcpy(e.scheduleId, scheduleId, sizeof(e.scheduleId));
+  cloudQueueEvent(e);
 }
 void cloudEventMotorOff(float levelPct, StopReason r, uint32_t ranSec) {
   cloudQueueEvent({ "motor_off", millis(), levelPct, nullptr, appStop(r), ranSec, nullptr, 0 });
@@ -325,6 +352,7 @@ void cloudService() {
     s.battMv = lastBattMv;
     s.rssi = (int16_t)lastRssi;
     s.snr = lastSnr;
+    strlcpy(s.schedulesKey, schedTable.key, sizeof(s.schedulesKey));
     CloudSettings l = settingsFromCfg();
     portENTER_CRITICAL(&cloudLock);
     cloudSnap = s;
@@ -342,6 +370,8 @@ void cloudService() {
   }
   CloudSettings in;
   if (xQueueReceive(cloudAppSettings, &in, 0) == pdTRUE) applyAppSettings(in);
+  static SchedTable st;                                 // static: too big for the loop's stack
+  if (xQueueReceive(cloudAppSchedules, &st, 0) == pdTRUE) schedulesApply(st);
   if (cloudDirtySent) {
     cloudDirtySent = false;
     if (!cloudDirty) prefs.remove("cfgDirty");
@@ -470,7 +500,7 @@ static int cloudLevelKey(float pct) { return isnan(pct) ? -1 : (int)lroundf(pct)
 static bool cloudStateChanged(const CloudSnapshot& a, const CloudSnapshot& b) {
   if (a.motorOn != b.motorOn || a.mode != b.mode || a.fault != b.fault || a.lastStop != b.lastStop ||
       a.lastStart != b.lastStart || a.nodeOnline != b.nodeOnline || a.setupDone != b.setupDone ||
-      cloudLevelKey(a.levelPct) != cloudLevelKey(b.levelPct))
+      cloudLevelKey(a.levelPct) != cloudLevelKey(b.levelPct) || strcmp(a.schedulesKey, b.schedulesKey))
     return true;
   // During tank setup the app shows the distance live: send each whole-cm change
   return !a.setupDone && cloudLevelKey(a.distanceCm) != cloudLevelKey(b.distanceCm);
@@ -496,6 +526,7 @@ static bool cloudWriteState(const CloudSnapshot& s) {
   doc["wifiRssi"] = WiFi.RSSI();
   doc["fw"] = FW_VERSION;
   doc["setupDone"] = s.setupDone;
+  if (s.schedulesKey[0]) doc["schedulesKey"] = s.schedulesKey; else doc["schedulesKey"] = nullptr;
   if (otaStatus) {
     JsonObject o = doc["ota"].to<JsonObject>();
     o["status"] = (const char*)otaStatus;
@@ -519,6 +550,13 @@ static bool cloudWriteState(const CloudSnapshot& s) {
     cloudServerMs = ans["updatedAt"].as<int64_t>();
     cloudServerAtMs = sentAt + (millis() - sentAt) / 2;
     cloudHaveTime = true;
+    // No internet time yet (NTP blocked or slow): the server's time is good enough for schedules
+    if (time(nullptr) < CLOCK_VALID_AFTER) {
+      int64_t ms = cloudNow();
+      struct timeval tv = { (time_t)(ms / 1000), (suseconds_t)((ms % 1000) * 1000) };
+      settimeofday(&tv, nullptr);
+      LOG("[CLOCK] Set from Firebase server time");
+    }
     // Times that needed the clock were left empty: write them again soon
     if (first && (s.motorOn || s.restLeftMs >= 0)) cloudStateAgain = true;
   }
@@ -559,6 +597,8 @@ static bool cloudServiceEvents() {
     if (e.fault) doc["fault"] = e.fault;
     if (e.battMv) doc["battMv"] = e.battMv;
     if (e.fw) doc["fw"] = e.fw;
+    if (e.skipReason) doc["skipReason"] = e.skipReason;
+    if (e.scheduleId[0]) doc["scheduleId"] = e.scheduleId;
     String body;
     serializeJson(doc, body);
     int code = cloudDb("POST", "/events", body);
@@ -689,6 +729,66 @@ static bool cloudServiceSettings() {
   if (cloudPublishWanted) return cloudPublishSettings();
   if (!cloudConfigFetched || millis() - cloudConfigAtMs >= CLOUD_CONFIG_POLL_MS) return cloudFetchSettings();
   return true;
+}
+
+// ---- fill schedules -----------------------------------------------------------------------
+static uint32_t cloudSchedAtMs = 0;
+static bool     cloudSchedFetched = false;
+
+static void cloudAddDay(uint8_t& mask, JsonVariantConst d) {
+  int n = d | 0;
+  if (n >= 1 && n <= 7) mask |= 1 << (n - 1);
+}
+
+// Reads all schedules; core 1 gets them only when the key differs from the ones it holds.
+// Nothing there (no schedules, or the tank was removed from the account) = an empty list.
+static bool cloudFetchSchedules() {
+  String resp;
+  int code = cloudDb("GET", "/schedules", "", &resp);
+  if (code != 200) return code > 0 && code != 401 && code < 500;
+  cloudSchedAtMs = millis();
+  cloudSchedFetched = true;
+  JsonDocument doc;
+  if (deserializeJson(doc, resp)) return true;
+  static SchedTable t;
+  t = {};
+  unsigned total = 0;
+  long long newest = 0;
+  if (doc.is<JsonObjectConst>()) {
+    for (JsonPairConst kv : doc.as<JsonObjectConst>()) {
+      total++;
+      JsonVariantConst v = kv.value();
+      long long up = v["updatedAt"] | 0LL;
+      if (up > newest) newest = up;
+      if (t.count >= SCHED_MAX || strcmp(v["type"] | "", "fill") != 0) continue;
+      const char* hm = v["time"] | "";
+      int h = -1, m = -1;
+      if (strlen(hm) != 5 || sscanf(hm, "%2d:%2d", &h, &m) != 2 || h < 0 || h > 23 || m < 0 || m > 59) continue;
+      uint8_t mask = 0;
+      JsonVariantConst days = v["days"];
+      if (days.is<JsonArrayConst>()) for (JsonVariantConst d : days.as<JsonArrayConst>()) cloudAddDay(mask, d);
+      else if (days.is<JsonObjectConst>()) for (JsonPairConst d : days.as<JsonObjectConst>()) cloudAddDay(mask, d.value());
+      if (!mask || strlen(kv.key().c_str()) >= sizeof(t.s[0].id)) continue;
+      SchedEntry& e = t.s[t.count++];
+      strlcpy(e.id, kv.key().c_str(), sizeof(e.id));
+      e.days = mask;
+      e.minute = h * 60 + m;
+      e.enabled = v["enabled"] | false;
+    }
+  }
+  snprintf(t.key, sizeof(t.key), "%u:%lld", total, newest);
+  char held[24];
+  portENTER_CRITICAL(&cloudLock);
+  strlcpy(held, cloudSnap.schedulesKey, sizeof(held));
+  portEXIT_CRITICAL(&cloudLock);
+  if (strcmp(held, t.key) != 0) xQueueOverwrite(cloudAppSchedules, &t);
+  return true;
+}
+
+static bool cloudServiceSchedules() {
+  if (!cloudReady) return true;
+  if (cloudSchedFetched && millis() - cloudSchedAtMs < CLOUD_CONFIG_POLL_MS) return true;
+  return cloudFetchSchedules();
 }
 
 // ---- command stream (server-sent events) --------------------------------------------------
@@ -882,6 +982,7 @@ static bool cloudStep() {
     if (code != 200) { LOG("[CLOUD] info write failed (HTTP %d)", code); return false; }
     cloudStateSent = false;          // full state right away (it also sets the clock)
     cloudConfigFetched = false;      // and compare settings right away
+    cloudSchedFetched = false;       // and schedules
     cloudFreshLogin = false;
   }
   if (!cloudServiceState()) return false;
@@ -889,6 +990,7 @@ static bool cloudStep() {
   if (!cloudServiceAnswers()) return false;
   if (!cloudServiceEvents()) return false;
   if (!cloudServiceSettings()) return false;
+  if (!cloudServiceSchedules()) return false;
   if (!cloudServiceAnswers()) return false;
   if (!cloudServiceStream()) return false;
   return otaServiceCloud();
@@ -933,6 +1035,7 @@ void cloudBegin() {
   cloudCommands    = xQueueCreate(4, sizeof(CloudCommand));
   cloudAnswers     = xQueueCreate(8, sizeof(CloudAnswer));
   cloudAppSettings = xQueueCreate(1, sizeof(CloudSettings));
+  cloudAppSchedules = xQueueCreate(1, sizeof(SchedTable));
   cloudDirty = prefs.getUChar("cfgDirty", 0) == 1;
   otaBoot();                     // new firmware: verify it; last update rolled back: tell the app
 

@@ -103,6 +103,7 @@ const stateSchema = z.object({
   fw: str.catch(''),
   // Controllers before 1.3.0 never report it, and they are always set up on the controller.
   setupDone: z.boolean().catch(true),
+  schedulesKey: str.nullable().optional().catch(undefined),
   ota: z
     .object({
       status: z.enum(['downloading', 'installing', 'restarting', 'failed', 'up_to_date']),

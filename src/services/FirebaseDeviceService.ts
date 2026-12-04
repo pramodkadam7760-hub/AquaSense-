@@ -93,13 +93,18 @@ export class FirebaseDeviceService implements DeviceService {
   subscribeMyDevices(cb: (devices: DeviceSummary[]) => void): Unsubscribe {
     let stopList: Unsubscribe | null = null;
     const infoSubs = new Map<string, Unsubscribe>();
-    const infos = new Map<string, DeviceInfo | null>();
+    // undefined = still loading, null = not readable / not a tank any more
+    const infos = new Map<string, DeviceInfo | null | undefined>();
 
+    // Only report once every tank's details have arrived. Reporting the list while they are still
+    // loading said "no tanks" for a moment, and Home then sent the user to Add tank (seen on every
+    // app start after an update, when nothing is cached yet).
     const emit = () => {
       const list: DeviceSummary[] = [];
-      infos.forEach((info, deviceId) => {
+      for (const [deviceId, info] of infos) {
+        if (info === undefined) return;
         if (info) list.push({ deviceId, info });
-      });
+      }
       cb(list.sort((a, b) => a.info.name.localeCompare(b.info.name)));
     };
     const clear = () => {
@@ -130,7 +135,7 @@ export class FirebaseDeviceService implements DeviceService {
           }
           for (const id of ids) {
             if (infoSubs.has(id)) continue;
-            infos.set(id, null);
+            infos.set(id, undefined);
             infoSubs.set(
               id,
               onValue(

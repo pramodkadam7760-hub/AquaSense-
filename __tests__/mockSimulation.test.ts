@@ -186,6 +186,47 @@ describe('mock controller state machine (section 13)', () => {
     expect(skipped?.skipReason).toBe('tank_full');
   });
 
+  it('a scheduled fill waits for the rest time (up to 10 min) instead of skipping', () => {
+    const w = world(30);
+    w.appliedConfig = { ...w.appliedConfig, autoRefill: false };
+    w.config = { ...w.config, autoRefill: false };
+    let t = run(w, T0, 11_000); // start-up delay over
+    applyCommand(w, 'motor_on', t);
+    t = runUntil(w, t, () => w.live.mode === 'RESTING'); // tank full, now resting 3 min
+    setLevel(w, 40, t); // the house used some water
+    const { minute } = istParts(t);
+    const hh = String(Math.floor((minute + 1) / 60)).padStart(2, '0');
+    const mm = String((minute + 1) % 60).padStart(2, '0');
+    writeSchedules(w, [
+      { id: 'f1', type: 'fill', enabled: true, days: [1], time: `${hh}:${mm}`, updatedAt: T0 },
+    ]);
+    t = runUntil(w, t, () => w.events.some((e) => e.type === 'motor_on' && e.scheduleId === 'f1'));
+    expect(w.events.some((e) => e.type === 'schedule_skipped')).toBe(false);
+  });
+
+  it('skips a scheduled fill when the tank is within 5 % of Stop, and runs each fill once a day', () => {
+    const w = world(99); // stop is 95; the demo tank drains about 6 % a minute, ~93 % at 00:01
+    w.appliedConfig = { ...w.appliedConfig, autoRefill: false };
+    w.config = { ...w.config, autoRefill: false };
+    writeSchedules(w, [
+      { id: 'f1', type: 'fill', enabled: true, days: [1], time: '00:01', updatedAt: T0 },
+    ]);
+    run(w, T0, 15 * 60_000);
+    const skips = w.events.filter((e) => e.type === 'schedule_skipped');
+    expect(skips).toHaveLength(1);
+    expect(skips[0]?.skipReason).toBe('tank_full');
+    expect(w.events.some((e) => e.type === 'motor_on' && e.scheduleId === 'f1')).toBe(false);
+  });
+
+  it('reports the key of the schedules it holds', () => {
+    const w = world(50);
+    writeSchedules(w, [
+      { id: 'f1', type: 'fill', enabled: true, days: [1], time: '06:00', updatedAt: 42 },
+    ]);
+    run(w, T0, 2000);
+    expect(w.published?.schedulesKey).toBe('1:42');
+  });
+
   it('pause window blocks auto refill and manual start', () => {
     const w = world(25);
     writeSchedules(w, [
