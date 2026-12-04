@@ -109,7 +109,7 @@ export const CLAIM_CODE_RE = /^[A-Za-z0-9]{8}$/;
 
 /**
  * Claim codes are capitals and digits (tools/register-device.mjs). Whatever the customer types or
- * the QR holds is turned into that form: capitals, no spaces or dashes ("ft7u 6e2y" → "FT7U6E2Y").
+ * the QR holds is turned into that form: capitals, no spaces or dashes ("abcd 2345" → "ABCD2345").
  * The database compares the code exactly, so this must happen before every claim.
  */
 export function normalizeClaimCode(code: string): string {
