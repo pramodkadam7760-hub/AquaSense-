@@ -15,6 +15,8 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   faults: true,
   batteryLow: true,
   deviceOffline: true,
+  leak: true,
+  pumpHealth: true,
 };
 
 interface AppState {
@@ -67,6 +69,15 @@ export const useAppStore = create<AppState>()(
         notificationPrefs: s.notificationPrefs,
         onboardingSeen: s.onboardingSeen,
       }),
+      // Alerts added in later versions start switched on for existing installs too
+      merge: (persisted, current) => {
+        const p = (persisted ?? {}) as Partial<AppState>;
+        return {
+          ...current,
+          ...p,
+          notificationPrefs: { ...DEFAULT_NOTIFICATION_PREFS, ...p.notificationPrefs },
+        };
+      },
       onRehydrateStorage: () => () => {
         useAppStore.setState({ hydrated: true });
       },

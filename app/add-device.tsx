@@ -14,7 +14,13 @@ import { AppButton, FieldMessage, IconTile, Muted, Segmented, TextField } from '
 import { useDeviceConfig } from '@/hooks/useDeviceConfig';
 import { useDeviceActions } from '@/hooks/useDevices';
 import { useDeviceState } from '@/hooks/useDeviceState';
-import { CLAIM_CODE_RE, DEVICE_ID_RE, claimQrSchema, validateTankLitres } from '@/lib/validation';
+import {
+  CLAIM_CODE_RE,
+  DEVICE_ID_RE,
+  claimQrSchema,
+  normalizeClaimCode,
+  validateTankLitres,
+} from '@/lib/validation';
 import { USE_MOCK, errorCode } from '@/services';
 import { rememberHotspotKey } from '@/services/controllerWifi';
 import { useAppStore } from '@/store/appStore';
@@ -109,7 +115,7 @@ export default function AddDeviceScreen() {
       const parsed = claimQrSchema.safeParse(JSON.parse(data));
       if (!parsed.success) throw new Error('bad');
       setDeviceId(parsed.data.deviceId);
-      setClaim(parsed.data.claim);
+      setClaim(normalizeClaimCode(parsed.data.claim));
       // The QR also carries the setup hotspot password: Wi-Fi setup needs no typing
       if (parsed.data.hotspot) void rememberHotspotKey(parsed.data.deviceId, parsed.data.hotspot);
       setScanError(null);
@@ -126,11 +132,12 @@ export default function AddDeviceScreen() {
     const id = deviceId.trim().toUpperCase();
     const errs: typeof fieldErrors = {};
     if (!DEVICE_ID_RE.test(id)) errs.deviceId = t('validation.deviceIdFormat');
-    if (!CLAIM_CODE_RE.test(claim.trim())) errs.claim = t('validation.claimCodeFormat');
+    const code = normalizeClaimCode(claim);
+    if (!CLAIM_CODE_RE.test(code)) errs.claim = t('validation.claimCodeFormat');
     setFieldErrors(errs);
     if (errs.deviceId || errs.claim) return;
     setDeviceId(id);
-    setClaim(claim.trim());
+    setClaim(code);
     setStep('details');
   };
 
@@ -240,9 +247,11 @@ export default function AddDeviceScreen() {
             label={t('addDevice.claimCodeLabel')}
             placeholder={t('addDevice.claimCodePlaceholder')}
             value={claim}
-            onChangeText={setClaim}
+            // capitals as you type, whatever the keyboard sends (Android may send small letters)
+            onChangeText={(v) => setClaim(normalizeClaimCode(v).slice(0, 8))}
             autoCapitalize="characters"
             autoCorrect={false}
+            autoComplete="off"
             maxLength={8}
             error={fieldErrors.claim}
           />

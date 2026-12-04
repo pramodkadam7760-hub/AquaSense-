@@ -44,8 +44,10 @@ const id = (rawId ?? '').trim().toUpperCase();
 if (!DEVICE_ID_RE.test(id)) {
   fail('Usage: node tools/register-device.mjs AQS-XXXXXX [CODE] [--project id] [--login-only]');
 }
+// A code given by hand is stored in capitals: the app turns whatever is typed into capitals.
 const code =
-  rawCode ?? Array.from({ length: 8 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
+  rawCode?.replace(/[\s-]/g, '').toUpperCase() ??
+  Array.from({ length: 8 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
 if (!CLAIM_CODE_RE.test(code)) fail('The claim code must be exactly 8 letters or digits.');
 
 // Which Firebase project, and is it Production? The controller firmware has both built in

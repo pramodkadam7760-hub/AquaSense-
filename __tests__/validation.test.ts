@@ -10,6 +10,7 @@ import {
   validateTankLitres,
   validateTankSetup,
 } from '@/lib/validation';
+import { CLAIM_CODE_RE, normalizeClaimCode } from '@/lib/validation';
 import type { DeviceConfig, Schedule, ScheduleInput } from '@/types/aquasense';
 
 const base: DeviceConfig = {
@@ -202,5 +203,15 @@ describe('controller QR code', () => {
     expect(claimQrSchema.parse(qr).hotspot).toBe('0123456789abcdef');
     expect(claimQrSchema.parse({ ...qr, hotspot: undefined }).hotspot).toBeUndefined();
     expect(claimQrSchema.parse({ ...qr, hotspot: 'NOT-A-KEY' }).hotspot).toBeUndefined();
+  });
+});
+
+describe('claim codes', () => {
+  it('turns what the customer types into the stored form', () => {
+    expect(normalizeClaimCode('ft7u6e2y')).toBe('FT7U6E2Y');
+    expect(normalizeClaimCode(' FT7U-6E2Y ')).toBe('FT7U6E2Y');
+    expect(normalizeClaimCode('ft7u 6e2y')).toBe('FT7U6E2Y');
+    expect(CLAIM_CODE_RE.test(normalizeClaimCode('ft7u-6e2y'))).toBe(true);
+    expect(CLAIM_CODE_RE.test(normalizeClaimCode('ft7u6e2'))).toBe(false);
   });
 });

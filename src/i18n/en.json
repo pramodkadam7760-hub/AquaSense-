@@ -353,7 +353,9 @@
       "sending": "Sending to the controller…",
       "offline": "Controller offline. Your changes are sent when it is back online.",
       "oldFirmware": "Update the controller to {{fw}} to run schedules (More → Help & about)."
-    }
+    },
+    "waiting": "{{time}} fill waiting: {{reason}}",
+    "startsAbout": "starts about {{time}}"
   },
   "history": {
     "chartA11y": "{{day}}: {{min}} minutes",
@@ -371,7 +373,9 @@
       "node_offline": "Tank sensor went offline at {{time}}",
       "node_online": "Tank sensor back online at {{time}}",
       "device_boot": "Power restored at {{time}}",
-      "firmware_updated": "Controller updated to firmware {{fw}} at {{time}}"
+      "firmware_updated": "Controller updated to firmware {{fw}} at {{time}}",
+      "leak_suspected": "Possible leak: the level fell {{n}} % overnight with the pump off, two nights in a row ({{time}})",
+      "pump_slow": "The pump fills {{n}} % slower than usual. Check the pump filter and water supply ({{time}})"
     },
     "today": "Today",
     "short": {
@@ -398,7 +402,9 @@
       "node_offline": "Sensor offline",
       "node_online": "Sensor back online",
       "device_boot": "Power restored",
-      "firmware_updated": "Controller updated"
+      "firmware_updated": "Controller updated",
+      "leak_suspected": "Possible leak (−{{n}} % overnight)",
+      "pump_slow": "Pump {{n}} % slower than usual"
     },
     "thisWeek": "This week",
     "weekLine": "{{n}} fills · {{avg}} min avg",
@@ -527,7 +533,11 @@
     "enable": "Enable push alerts",
     "pushEnabled": "Push alerts are enabled on this phone.",
     "permissionDenied": "Notifications are blocked. Allow them in your phone settings.",
-    "developmentBuildRequired": "Push alerts need an installed development or store build. They do not work in Expo Go."
+    "developmentBuildRequired": "Push alerts need an installed development or store build. They do not work in Expo Go.",
+    "leak": "Possible leak",
+    "leakDesc": "When the tank loses water at night with the pump off, two nights in a row",
+    "pumpHealth": "Pump health",
+    "pumpHealthDesc": "When the pump fills the tank clearly slower than usual"
   },
   "about": {
     "title": "About",
@@ -819,5 +829,12 @@
     "pumpRow": "Pump & electricity",
     "notSet": "Not set",
     "pricePerUnit": "{{price}}/unit"
+  },
+  "insights": {
+    "until": "Enough water until about {{time}}",
+    "untilTomorrow": "Enough water until about {{time}} tomorrow",
+    "overADay": "Enough water for more than a day",
+    "thenAuto": "Then Auto refill fills it again. Learned from your last 7 days.",
+    "thenManual": "Auto refill is off: start the pump or add a fill time before then."
   }
 }

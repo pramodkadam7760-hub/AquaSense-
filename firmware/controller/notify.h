@@ -7,6 +7,7 @@
 // channel and tap data as server/worker.mjs:
 //   motor_off + tank_full -> tankFull    motor_on + schedule -> motorStarted
 //   fault_raised          -> faults      node_battery_low    -> batteryLow
+//   leak_suspected        -> leak        pump_slow           -> pumpHealth   (1.8.0, insights.h)
 // Each time it reads the owner (info/ownerUid), the tank name, and the owner's alert switches,
 // language and phone tokens (rules: a controller may read only its own owner's). An alert
 // switched off, an unclaimed tank or an event older than 30 min (sent late after a Wi-Fi
@@ -32,6 +33,10 @@ struct NotifyCopy {
   const char* faultMaxRun;
   const char* faultNoFlow;
   const char* faultPower;
+  const char* leakTitle;
+  const char* leakBody;          // name, drop %
+  const char* slowTitle;
+  const char* slowBody;          // name, slower %
 };
 
 static const NotifyCopy NOTIFY_COPY[3] = {
@@ -46,7 +51,11 @@ static const NotifyCopy NOTIFY_COPY[3] = {
     "No reading from the tank sensor. Please check it.",
     "The pump ran too long. Check for leaks, then reset.",
     "The pump ran but the tank level did not rise. Check the water source and valve, then reset.",
-    "The controller restarted each time the pump switched on. Check its power supply, then reset." },
+    "The controller restarted each time the pump switched on. Check its power supply, then reset.",
+    "Possible leak",
+    "%s lost %d%% overnight with the pump off, two nights in a row. Check taps, toilet tanks and pipes.",
+    "Pump is filling slower",
+    "%s now fills %d%% slower than usual. Check the pump filter and the water supply." },
   { "टंकी भर गई",
     "%s %s%% भर गई। मोटर %d मिनट बाद रुकी।",
     "अनुसूचित भराव शुरू हुआ",
@@ -58,7 +67,11 @@ static const NotifyCopy NOTIFY_COPY[3] = {
     "टैंक सेंसर की रीडिंग नहीं मिल रही। कृपया जाँचें।",
     "पंप बहुत देर चला। रिसाव जाँचें, फिर रीसेट करें।",
     "पंप चला, पर टंकी का स्तर नहीं बढ़ा। पानी का स्रोत और वाल्व जाँचें, फिर रीसेट करें।",
-    "पंप चालू होते ही कंट्रोलर बार-बार रीस्टार्ट हुआ। बिजली सप्लाई जाँचें, फिर रीसेट करें।" },
+    "पंप चालू होते ही कंट्रोलर बार-बार रीस्टार्ट हुआ। बिजली सप्लाई जाँचें, फिर रीसेट करें।",
+    "रिसाव हो सकता है",
+    "%s में लगातार दो रात, पंप बंद रहते हुए, पानी %d%% कम हुआ। नल, फ्लश टंकी और पाइप जाँचें।",
+    "पंप धीरे भर रहा है",
+    "%s अब सामान्य से %d%% धीरे भर रही है। पंप का फ़िल्टर और पानी की सप्लाई जाँचें।" },
   { "ಟ್ಯಾಂಕ್ ತುಂಬಿದೆ",
     "%s %s%% ತುಂಬಿದೆ. ಮೋಟಾರ್ %d ನಿಮಿಷಗಳ ನಂತರ ನಿಂತಿದೆ.",
     "ನಿಗದಿತ ಭರ್ತಿ ಪ್ರಾರಂಭವಾಗಿದೆ",
@@ -70,7 +83,11 @@ static const NotifyCopy NOTIFY_COPY[3] = {
     "ಟ್ಯಾಂಕ್ ಸೆನ್ಸರ್‌ನಿಂದ ಓದು ಲಭ್ಯವಿಲ್ಲ. ದಯವಿಟ್ಟು ಪರಿಶೀಲಿಸಿ.",
     "ಪಂಪ್ ಹೆಚ್ಚು ಸಮಯ ಓಡಿದೆ. ಸೋರಿಕೆ ಪರಿಶೀಲಿಸಿ, ನಂತರ ಮರುಹೊಂದಿಸಿ.",
     "ಪಂಪ್ ಓಡಿದರೂ ಟ್ಯಾಂಕ್ ಮಟ್ಟ ಏರಲಿಲ್ಲ. ನೀರಿನ ಮೂಲ ಮತ್ತು ವಾಲ್ವ್ ಪರಿಶೀಲಿಸಿ, ನಂತರ ಮರುಹೊಂದಿಸಿ.",
-    "ಪಂಪ್ ಆನ್ ಆದಾಗಲೆಲ್ಲಾ ಕಂಟ್ರೋಲರ್ ಮರುಪ್ರಾರಂಭವಾಯಿತು. ವಿದ್ಯುತ್ ಸರಬರಾಜು ಪರಿಶೀಲಿಸಿ, ನಂತರ ಮರುಹೊಂದಿಸಿ." },
+    "ಪಂಪ್ ಆನ್ ಆದಾಗಲೆಲ್ಲಾ ಕಂಟ್ರೋಲರ್ ಮರುಪ್ರಾರಂಭವಾಯಿತು. ವಿದ್ಯುತ್ ಸರಬರಾಜು ಪರಿಶೀಲಿಸಿ, ನಂತರ ಮರುಹೊಂದಿಸಿ.",
+    "ಸೋರಿಕೆ ಇರಬಹುದು",
+    "ಪಂಪ್ ಆಫ್ ಇದ್ದರೂ %s ನಲ್ಲಿ ಸತತ ಎರಡು ರಾತ್ರಿ ನೀರು %d%% ಕಡಿಮೆಯಾಗಿದೆ. ನಲ್ಲಿ, ಫ್ಲಶ್ ಟ್ಯಾಂಕ್ ಮತ್ತು ಪೈಪ್ ಪರಿಶೀಲಿಸಿ.",
+    "ಪಂಪ್ ನಿಧಾನವಾಗಿ ತುಂಬಿಸುತ್ತಿದೆ",
+    "%s ಈಗ ಸಾಮಾನ್ಯಕ್ಕಿಂತ %d%% ನಿಧಾನವಾಗಿ ತುಂಬುತ್ತಿದೆ. ಪಂಪ್ ಫಿಲ್ಟರ್ ಮತ್ತು ನೀರಿನ ಸರಬರಾಜು ಪರಿಶೀಲಿಸಿ." },
 };
 
 // Which alert switch an event belongs to (nullptr = no notification)
@@ -79,6 +96,8 @@ static const char* notifyPref(const CloudEvent& e) {
   if (!strcmp(e.type, "motor_on") && e.startReason && !strcmp(e.startReason, "schedule")) return "motorStarted";
   if (!strcmp(e.type, "fault_raised")) return "faults";
   if (!strcmp(e.type, "node_battery_low")) return "batteryLow";
+  if (!strcmp(e.type, "leak_suspected")) return "leak";
+  if (!strcmp(e.type, "pump_slow")) return "pumpHealth";
   return nullptr;
 }
 
@@ -142,6 +161,12 @@ static void notifyForEvent(const CloudEvent& e) {
   } else if (!strcmp(pref, "faults")) {
     title = c.faultTitle;
     strlcpy(body, notifyFaultText(c, e.fault), sizeof(body));
+  } else if (!strcmp(pref, "leak")) {
+    title = c.leakTitle;
+    snprintf(body, sizeof(body), c.leakBody, name.c_str(), (int)e.amount);
+  } else if (!strcmp(pref, "pumpHealth")) {
+    title = c.slowTitle;
+    snprintf(body, sizeof(body), c.slowBody, name.c_str(), (int)e.amount);
   } else {
     title = c.batteryTitle;
     strlcpy(body, c.batteryBody, sizeof(body));

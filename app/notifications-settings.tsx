@@ -29,6 +29,8 @@ const ITEMS: { key: keyof NotificationPrefs; icon: IconName }[] = [
   { key: 'faults', icon: 'alert-outline' },
   { key: 'batteryLow', icon: 'battery-alert-variant-outline' },
   { key: 'deviceOffline', icon: 'wifi-off' },
+  { key: 'leak', icon: 'water-alert-outline' },
+  { key: 'pumpHealth', icon: 'speedometer-slow' },
 ];
 
 function SwingingBell() {
@@ -69,7 +71,8 @@ export default function NotificationSettingsScreen() {
       void readNotificationSettings(userId)
         .then(({ prefs: saved }) => {
           if (!active) return;
-          const effective = saved ?? DEFAULT_NOTIFICATION_PREFS;
+          // alerts added later (leak, pump health) are on until switched off
+          const effective = { ...DEFAULT_NOTIFICATION_PREFS, ...saved };
           for (const item of ITEMS) setPref(item.key, effective[item.key]);
         })
         .catch(() => undefined);
@@ -106,12 +109,18 @@ export default function NotificationSettingsScreen() {
       </View>
       <GlassCard style={styles.statusCard}>
         {!supportsPushNotifications() ? (
-          <Text style={[styles.statusText, { color: colors.textMuted }]}>{t('notifications.developmentBuildRequired')}</Text>
+          <Text style={[styles.statusText, { color: colors.textMuted }]}>
+            {t('notifications.developmentBuildRequired')}
+          </Text>
         ) : pushEnabled ? (
-          <Text style={[styles.statusText, { color: colors.primary }]}>{t('notifications.pushEnabled')}</Text>
+          <Text style={[styles.statusText, { color: colors.primary }]}>
+            {t('notifications.pushEnabled')}
+          </Text>
         ) : (
           <>
-            <Text style={[styles.statusText, { color: colors.textMuted }]}>{t('notifications.enableIntro')}</Text>
+            <Text style={[styles.statusText, { color: colors.textMuted }]}>
+              {t('notifications.enableIntro')}
+            </Text>
             <AppButton
               label={t('notifications.enable')}
               icon="bell-check-outline"

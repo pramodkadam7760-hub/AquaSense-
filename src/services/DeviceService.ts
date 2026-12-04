@@ -6,6 +6,7 @@ import type {
   DeviceConfig,
   DeviceEvent,
   DeviceInfoPatch,
+  LevelLog,
   DeviceState,
   DeviceSummary,
   FirmwareRelease,
@@ -33,6 +34,8 @@ export interface DeviceService {
     limit: number,
     cb: (events: DeviceEvent[]) => void,
   ): Unsubscribe;
+  /** Hourly levels from IST date `sinceDate` ("2026-11-27") on (fw 1.8.0+; {} before). */
+  subscribeLevelLog(deviceId: string, sinceDate: string, cb: (log: LevelLog) => void): Unsubscribe;
   /** Every event at or after `since` (ms), newest first: the Usage screen's 60 days. */
   subscribeEventsSince(
     deviceId: string,

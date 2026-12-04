@@ -27,7 +27,7 @@ import {
   scheduleSummary,
   schedulesKey,
 } from '@/lib/scheduleText';
-import { hhmmTo12h, hhmmToMinutes, istParts } from '@/lib/time';
+import { formatTimeIst, hhmmTo12h, hhmmToMinutes, istParts } from '@/lib/time';
 import { LIMITS } from '@/lib/validation';
 import { compareVersions } from '@/lib/version';
 import { ServiceError } from '@/services';
@@ -105,6 +105,22 @@ export default function ScheduleScreen() {
     if (state.fw && compareVersions(state.fw, SCHEDULES_MIN_FW) < 0) return 'oldFirmware';
     if (state.schedulesKey === key) return 'saved';
     return isOffline(state, now) ? 'offline' : 'sending';
+  })();
+  // A due fill waiting for the rest time, the power-restore delay or the sensor (fw 1.8.0+)
+  const waiting = (() => {
+    const w = state?.scheduleWait;
+    if (!w || !state || isOffline(state, now)) return null;
+    const s = schedules.find((x) => x.id === w.scheduleId);
+    const until =
+      w.reason === 'resting' && state.restEndsAt && state.restEndsAt > now
+        ? ` · ${t('schedule.startsAbout', { time: formatTimeIst(state.restEndsAt) })}`
+        : '';
+    return (
+      t('schedule.waiting', {
+        time: s?.time ? hhmmTo12h(s.time) : '',
+        reason: t(`reason.${w.reason}`),
+      }) + until
+    );
   })();
   const syncLook = {
     saved: { icon: 'check-circle' as const, color: colors.success },
@@ -192,6 +208,15 @@ export default function ScheduleScreen() {
           />
           <Text style={[typography.caption, styles.flex, { color: syncLook[sync].color }]}>
             {t(`schedule.sync.${sync}`, { fw: SCHEDULES_MIN_FW })}
+          </Text>
+        </View>
+      )}
+
+      {waiting && (
+        <View style={styles.sync} accessible accessibilityLiveRegion="polite">
+          <MaterialCommunityIcons name="timer-sand" size={18} color={colors.warning} />
+          <Text style={[typography.caption, styles.flex, { color: colors.warning }]}>
+            {waiting}
           </Text>
         </View>
       )}

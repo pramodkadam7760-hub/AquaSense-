@@ -44,6 +44,10 @@ export function eventText(t: TFunction, e: DeviceEvent): string {
       });
     case 'firmware_updated':
       return t('history.event.firmware_updated', { time, fw: e.fw ?? '' });
+    case 'leak_suspected':
+      return t('history.event.leak_suspected', { time, n: e.dropPct ?? 0 });
+    case 'pump_slow':
+      return t('history.event.pump_slow', { time, n: e.slowerPct ?? 0 });
     default:
       return t(`history.event.${e.type}`, { time });
   }
@@ -57,7 +61,7 @@ export function eventTitle(t: TFunction, e: DeviceEvent): string {
     case 'motor_off':
       return t(`history.short.motor_off.${e.stopReason ?? 'none'}`);
     default:
-      return t(`history.short.${e.type}`);
+      return t(`history.short.${e.type}`, { n: e.dropPct ?? e.slowerPct ?? 0 });
   }
 }
 
@@ -88,6 +92,10 @@ function eventIcon(e: DeviceEvent, c: Palette): { icon: IconName; bg: string } {
       return { icon: 'power', bg: c.primary };
     case 'firmware_updated':
       return { icon: 'update', bg: c.primary };
+    case 'leak_suspected':
+      return { icon: 'water-alert', bg: c.danger };
+    case 'pump_slow':
+      return { icon: 'speedometer-slow', bg: c.warning };
   }
 }
 

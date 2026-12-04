@@ -17,6 +17,7 @@ import type {
   DeviceConfig,
   DeviceEvent,
   DeviceInfoPatch,
+  LevelLog,
   DeviceState,
   DeviceSummary,
   FirmwareRelease,
@@ -27,6 +28,7 @@ import type {
 } from '@/types/aquasense';
 import {
   CLAIM_CODE_RE,
+  normalizeClaimCode,
   DEVICE_ID_RE,
   configSchema,
   scheduleInputSchema,
@@ -318,9 +320,10 @@ export class MockDeviceService implements DeviceService, MockDebugApi {
     await delay(900);
     const id = deviceId.trim().toUpperCase();
     if (!DEVICE_ID_RE.test(id)) throw new ServiceError('invalid_device_id');
-    if (!CLAIM_CODE_RE.test(claimCode)) throw new ServiceError('invalid_code');
+    const code = normalizeClaimCode(claimCode);
+    if (!CLAIM_CODE_RE.test(code)) throw new ServiceError('invalid_code');
     if (id === 'AQS-000000') throw new ServiceError('already_owned');
-    if (claimCode === '00000000') throw new ServiceError('invalid_code');
+    if (code === '00000000') throw new ServiceError('invalid_code');
     const litresErr = validateTankLitres(tankLitres);
     if (litresErr) throw new ServiceError('validation', { tankLitres: litresErr });
     if (this.worlds.has(id)) return; // already yours
@@ -382,6 +385,18 @@ export class MockDeviceService implements DeviceService, MockDebugApi {
     const l: EventListener = { limit, cb };
     const un = this.addListener(this.eventListeners, deviceId, l);
     cb(this.eventsOf(deviceId, limit));
+    return un;
+  }
+
+  subscribeLevelLog(deviceId: string, sinceDate: string, cb: (log: LevelLog) => void): Unsubscribe {
+    // sent along with the events (the demo bumps the events version when it logs a level)
+    const pick = () => {
+      const log = this.worlds.get(deviceId)?.levelLog ?? {};
+      cb(Object.fromEntries(Object.entries(log).filter(([d]) => d >= sinceDate)));
+    };
+    const l: EventListener = { limit: 1, cb: pick };
+    const un = this.addListener(this.eventListeners, deviceId, l);
+    pick();
     return un;
   }
 

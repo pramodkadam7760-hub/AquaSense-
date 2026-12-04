@@ -186,6 +186,13 @@ describe('push notification settings', () => {
       deviceOffline: false,
     };
     assert.ok((await set('alice', 'users/alice/notificationPrefs', prefs)).ok);
+    // leak and pump-health switches (app 1.8 alerts): optional, true/false only
+    const more = { ...prefs, leak: false, pumpHealth: true };
+    assert.ok((await set('alice', 'users/alice/notificationPrefs', more)).ok);
+    assert.equal(
+      (await set('alice', 'users/alice/notificationPrefs', { ...more, leak: 'no' })).ok,
+      false,
+    );
     assert.ok((await set('alice', 'users/alice/notificationLocale', 'kn')).ok);
     assert.equal((await set('alice', 'users/alice/notificationLocale', 'xx')).ok, false);
   });
@@ -263,6 +270,20 @@ describe('controller account', () => {
       (await call('POST', CTRL, `devices/${DEV}/events`, { type: 'device_boot', at: TS })).ok,
     );
     assert.ok((await set(CTRL, `devices/${DEV}/info/fw`, '1.3.0')).ok);
+  });
+  it('saves hourly levels that only its owner can read', async () => {
+    const patch = (who, body, date = '2026-12-04') =>
+      call('PATCH', who, `devices/${DEV}/levels/${date}`, body);
+    assert.ok((await patch(CTRL, { '06': 82 })).ok);
+    assert.ok((await patch(CTRL, { '07': 80 })).ok);
+    assert.equal((await get('carol', `devices/${DEV}/levels/2026-12-04/07`)).val, 80);
+    assert.equal((await patch(CTRL, { '24': 50 })).ok, false); // no hour 24
+    assert.equal((await patch(CTRL, { '08': 120 })).ok, false); // 0..100 only
+    assert.equal((await patch(CTRL, { '08': 50 }, 'yesterday')).ok, false); // dates only
+    assert.equal((await patch('carol', { '08': 50 })).ok, false); // the owner cannot write
+    assert.equal((await patch(OTHER, { '08': 50 })).ok, false); // nor another controller
+    assert.equal((await get('bob', `devices/${DEV}/levels`)).ok, false);
+    assert.ok((await call('DELETE', CTRL, `devices/${DEV}/levels/2026-12-04`)).ok); // old days
   });
   it('reads its own config, schedules and commands', async () => {
     assert.ok((await get(CTRL, `devices/${DEV}/config`)).ok);

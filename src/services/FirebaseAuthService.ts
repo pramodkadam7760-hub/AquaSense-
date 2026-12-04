@@ -96,7 +96,10 @@ export class FirebaseAuthService implements AuthService {
   private configureGoogle(): void {
     if (this.googleReady) return;
     if (!GOOGLE_WEB_CLIENT_ID) {
-      if (__DEV__) console.warn('Google sign-in: no web client id (enable Google in Firebase, re-download google-services.json)');
+      if (__DEV__)
+        console.warn(
+          'Google sign-in: no web client id (enable Google in Firebase, re-download google-services.json)',
+        );
       throw new AuthError('unknown');
     }
     GoogleSignin.configure({ webClientId: GOOGLE_WEB_CLIENT_ID });

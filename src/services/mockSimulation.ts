@@ -7,6 +7,7 @@
 // While "device offline" is on, the controller keeps working but nothing syncs.
 
 import type {
+  LevelLog,
   CommandName,
   CommandResult,
   DeviceConfig,
@@ -58,7 +59,9 @@ export interface SimHidden {
   bootAt: number;
   lastTickAt: number;
   lastScheduleMinute: number | null;
-  /** Fill schedule id → IST date it last ran or was skipped (each runs at most once a day). */
+  /** IST date + hour of the last hourly level logged ("2026-12-04 06"). */
+  lastLevelHour?: string;
+  /** Fill schedule id → "<IST date> <time>" it last ran or was skipped (once a day per time). */
   scheduleRuns?: Record<string, string>;
   /** Newly claimed device that has not been connected to Wi-Fi yet. */
   awaitingSetup: boolean;
@@ -82,6 +85,8 @@ export interface SimWorld {
   appliedSchedules: Schedule[];
   events: DeviceEvent[]; // oldest first
   pendingEvents: DeviceEvent[];
+  /** Hourly levels like the controller's (fw 1.8.0): IST date → "HH" → %. */
+  levelLog: LevelLog;
   hidden: SimHidden;
   /** Bumped whenever the corresponding cloud copy changes; lets the service know what to emit. */
   versions: { state: number; events: number; config: number; schedules: number; info: number };
@@ -142,6 +147,7 @@ export function createWorld(p: CreateWorldParams): SimWorld {
     appliedSchedules: [],
     events: [],
     pendingEvents: [],
+    levelLog: {},
     hidden: {
       trueLevel: level,
       bootAt,
@@ -346,6 +352,18 @@ export function tick(w: SimWorld, now: number): void {
     startMotor(w, 'level_low', now);
   }
 
+  // 3b. Hourly level, like the controller (fw 1.8.0): once per IST hour, in its first 10 minutes
+  {
+    const p = istParts(now);
+    const hh = String(Math.floor(p.minute / 60)).padStart(2, '0');
+    const key = `${p.dateKey} ${hh}`;
+    if (h.lastLevelHour !== key && p.minute % 60 < 10 && s.levelPct != null && s.setupDone) {
+      h.lastLevelHour = key;
+      (w.levelLog[p.dateKey] ??= {})[hh] = Math.round(s.levelPct);
+      w.versions.events += 1;
+    }
+  }
+
   // 4. Schedules (once per IST minute; missed minutes are not run later)
   const epochMinute = Math.floor(now / 60_000);
   if (h.lastScheduleMinute !== epochMinute) {
@@ -370,6 +388,7 @@ export const SCHEDULE_NEAR_FULL_PCT = 5; // skip when the level is this close to
 function runSchedules(w: SimWorld, now: number): void {
   const runs = (w.hidden.scheduleRuns ??= {});
   const s = w.live;
+  s.scheduleWait = null; // set again below while a due fill waits (fw 1.8.0)
   const cfg = w.appliedConfig;
   const { minute } = istParts(now);
   for (const sc of w.appliedSchedules) {
@@ -379,9 +398,11 @@ function runSchedules(w: SimWorld, now: number): void {
       const late = minute + back * 1440 - hhmmToMinutes(sc.time);
       if (late < 0 || late >= SCHEDULE_GRACE_MIN) continue;
       const { day, dateKey } = istParts(now - back * 86_400_000);
-      if (!sc.days.includes(day) || runs[sc.id] === dateKey) continue;
+      // keyed by date AND time: a schedule edited to a new time is due again the same day
+      const runKey = `${dateKey} ${sc.time}`;
+      if (!sc.days.includes(day) || runs[sc.id] === runKey) continue;
       if (!s.setupDone) {
-        runs[sc.id] = dateKey; // not set up: the pump never runs, nothing to report
+        runs[sc.id] = runKey; // not set up: the pump never runs, nothing to report
         continue;
       }
       let skip: RejectReason | null = null;
@@ -397,12 +418,15 @@ function runSchedules(w: SimWorld, now: number): void {
       else if (s.levelPct == null) wait = 'level_unknown';
 
       if (!skip && !wait) {
-        runs[sc.id] = dateKey;
+        runs[sc.id] = runKey;
         startMotor(w, 'schedule', now, sc.id);
         continue;
       }
-      if (wait && late < SCHEDULE_GRACE_MIN - 1) continue; // try again next minute
-      runs[sc.id] = dateKey;
+      if (wait && late < SCHEDULE_GRACE_MIN - 1) {
+        s.scheduleWait = { scheduleId: sc.id, reason: wait };
+        continue; // try again next minute
+      }
+      runs[sc.id] = runKey;
       pushEvent(w, {
         type: 'schedule_skipped',
         at: now,
@@ -595,6 +619,23 @@ export function isInFault(w: SimWorld): boolean {
 // ---------------------------------------------------------------------------
 // Demo history (so the History tab has something to show on first launch)
 
+/** % of the tank a typical household uses in each IST hour (mornings and evenings are busy). */
+const DEMO_DRAIN = [
+  0.4, 0.3, 0.3, 0.3, 0.5, 2, 5, 7, 6, 4, 3, 2.5, 3, 2.5, 2, 2, 3, 4, 5, 4, 3, 2, 1, 0.6,
+];
+
+/** Seven days of hourly levels up to now: the tank drains by DEMO_DRAIN and refills below 30 %. */
+function seedLevelLog(w: SimWorld, now: number): void {
+  let level = 95;
+  for (let t = addDays(istStartOfDay(now), -7); t <= now; t += 3_600_000) {
+    const p = istParts(t);
+    const hour = Math.floor(p.minute / 60);
+    (w.levelLog[p.dateKey] ??= {})[String(hour).padStart(2, '0')] = Math.round(level);
+    level -= (DEMO_DRAIN[hour] ?? 2) * (0.85 + rand(Math.floor(t / 3_600_000)) * 0.3);
+    if (level < 30) level = 95; // auto refill
+  }
+}
+
 /** Deterministic pseudo-random in [0,1) from an integer seed. */
 function rand(seed: number): number {
   const x = Math.sin(seed * 9301 + 49297) * 233280;
@@ -659,7 +700,21 @@ export function seedHistory(w: SimWorld, now: number, fillScheduleId?: string): 
       out.push({ type: 'node_battery_low', at: dayStart + 21 * 3_600_000, battMv: 3120 });
     }
   }
+  // Insight alerts (fw 1.8.0) so History shows what they look like
+  out.push({
+    type: 'pump_slow',
+    at: addDays(today, -1) + 15 * 3_600_000,
+    levelPct: 95,
+    slowerPct: 24,
+  });
+  out.push({
+    type: 'leak_suspected',
+    at: addDays(today, -2) + 5 * 3_600_000,
+    levelPct: 71,
+    dropPct: 4,
+  });
   out.sort((a, b) => a.at - b.at);
+  seedLevelLog(w, now);
   const seeded: DeviceEvent[] = out.map((e, i) => ({ id: `seed-${i}`, ...e }));
   w.events = [...seeded, ...w.events];
   w.versions.events += 1;

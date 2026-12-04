@@ -100,7 +100,7 @@
 // ============================================================================
 //  FIXED PRODUCT CONSTANTS
 // ============================================================================
-#define FW_VERSION              "1.7.0"
+#define FW_VERSION              "1.8.0"
 #define SENSOR_BLIND_ZONE_CM    20.0f     // AJ-SR04M cannot see closer than this
 #define START_CONFIRM_COUNT     2         // consecutive low readings before start
 #define STOP_CONFIRM_COUNT      2         // consecutive full readings before stop
@@ -293,6 +293,7 @@ void printEventLog() {
 
 #include "cloud_sync.h"     // Firebase sync for the app (network work runs on core 0)
 #include "schedules.h"      // fill schedules from the app, run here even without internet
+#include "insights.h"       // hourly level log, night leak check, pump health
 
 const char* stateName(State s) {
   switch (s) {
@@ -483,6 +484,7 @@ void startMotor(const char* why) {
   resumePending = false;
   riseRefLevel = lastLevelPct;          // NO_FLOW reference point
   riseRefMs = motorStartMs;
+  insightsMotorOn();
   LOG(">>> MOTOR ON  (%s) level %.0f%%", why, lastLevelPct);
   addEvent("Motor ON (%s) at %.0f%%", why, lastLevelPct);
   lastStartReason = appStartReason(why);
@@ -502,6 +504,7 @@ void stopMotor(StopReason reason) {
     LOG(">>> MOTOR OFF (%s) ran %lu s, level %.0f%%", stopName(reason), ran, lastLevelPct);
     addEvent("Motor OFF (%s) ran %lum%lus at %.0f%%", stopName(reason), ran / 60, ran % 60, lastLevelPct);
     cloudEventMotorOff(lastLevelPct, reason, ran);
+    insightsMotorOff(reason, ran);
   }
   lastStopReason = reason;
 }
@@ -961,6 +964,7 @@ void printHelp() {
     "  watch [min] | watch off  fast readings every 3 s for testing (default 10 min)\n"
     "  status | config | log  live status / settings / last 30 events\n"
     "  schedules | clock      fill times from the app / the controller's clock (IST)\n"
+    "  insights               night leak check and pump speed learning\n"
     "  set full <cm>          distance sensor->water when tank FULL\n"
     "  set empty <cm>         distance sensor->water when tank EMPTY\n"
     "  set start <pct>        motor starts at or below this level\n"
@@ -1304,6 +1308,7 @@ void factoryReset(const char* from) {
   fault = Fault::NONE;
   noFlowRetries = 0;
   clearLatchedFault();
+  insightsReset("tank setup reset");
   enterState(State::SETUP);
   LOG("[CLI] Defaults restored from %s (pairing, Wi-Fi and cloud login kept). Device NOT configured", from);
   addEvent("Factory reset (%s)", from);
@@ -1324,6 +1329,7 @@ void handleCommand(String line) {
   else if (cmd == "config")  printConfig();
   else if (cmd == "log")     printEventLog();
   else if (cmd == "schedules" || cmd == "clock") printSchedules();
+  else if (cmd == "insights") printInsights();
   else if (cmd == "install") printInstall();
   else if (cmd == "provision") provisionPhoneSetup(rest);
   else if (cmd == "set") {
@@ -1450,6 +1456,7 @@ void setup() {
   loadConfig();
   printConfig();
   schedulesLoad();
+  insightsLoad();
   cloudBegin();
   cloudEventSimple("device_boot");
 
@@ -1515,6 +1522,7 @@ void loop() {
   radioService();
   tickStateMachine();
   schedulesService();
+  insightsService();
   cloudService();
   cliService();
   servicePhoneSetup();

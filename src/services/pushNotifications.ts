@@ -140,9 +140,10 @@ export async function readNotificationSettings(
   const { db } = getFirebase();
   const { get, ref } = getDatabaseApi();
   const snapshot = await get(ref(db, `users/${uid}`));
-  const userData = snapshot.val() as
-    | { notificationPrefs?: NotificationPrefs; notificationLocale?: 'en' | 'kn' | 'hi' }
-    | null;
+  const userData = snapshot.val() as {
+    notificationPrefs?: NotificationPrefs;
+    notificationLocale?: 'en' | 'kn' | 'hi';
+  } | null;
   return {
     prefs: userData?.notificationPrefs ?? null,
     locale: userData?.notificationLocale ?? null,

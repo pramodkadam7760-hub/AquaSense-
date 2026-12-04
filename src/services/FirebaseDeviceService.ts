@@ -7,6 +7,7 @@ import {
   limitToLast,
   onValue,
   orderByChild,
+  orderByKey,
   push,
   query,
   ref,
@@ -19,6 +20,7 @@ import {
 
 import {
   CLAIM_CODE_RE,
+  normalizeClaimCode,
   DEVICE_ID_RE,
   validateConfigPatch,
   validateInfoPatch,
@@ -34,6 +36,7 @@ import type {
   DeviceEvent,
   DeviceInfo,
   DeviceInfoPatch,
+  LevelLog,
   DeviceState,
   DeviceSummary,
   FirmwareRelease,
@@ -52,6 +55,7 @@ import {
   parseDeviceIds,
   parseEvents,
   parseInfo,
+  parseLevelLog,
   parsePublic,
   parseSchedules,
   parseState,
@@ -176,7 +180,8 @@ export class FirebaseDeviceService implements DeviceService {
   ): Promise<void> {
     const id = deviceId.trim().toUpperCase();
     if (!DEVICE_ID_RE.test(id)) throw new ServiceError('invalid_device_id');
-    if (!CLAIM_CODE_RE.test(claimCode)) throw new ServiceError('invalid_code');
+    const code = normalizeClaimCode(claimCode);
+    if (!CLAIM_CODE_RE.test(code)) throw new ServiceError('invalid_code');
     const litresErr = validateTankLitres(tankLitres);
     if (litresErr) throw new ServiceError('validation', { tankLitres: litresErr });
     // Offline, the write would be queued and the claim screen would wait forever.
@@ -204,7 +209,7 @@ export class FirebaseDeviceService implements DeviceService {
     try {
       await update(
         ref(firebase.db),
-        claimUpdates(uid, id, claimCode, name.trim() || 'Home tank', tankLitres, serverTimestamp()),
+        claimUpdates(uid, id, code, name.trim() || 'Home tank', tankLitres, serverTimestamp()),
       );
     } catch (e) {
       // The tank exists and is free, so a refusal from the rules means a wrong code.
@@ -283,6 +288,15 @@ export class FirebaseDeviceService implements DeviceService {
       q,
       (s) => cb(parseEvents(s.val())),
       () => cb([]),
+    );
+  }
+
+  subscribeLevelLog(deviceId: string, sinceDate: string, cb: (log: LevelLog) => void): Unsubscribe {
+    const q = query(ref(firebase.db, dev(deviceId, 'levels')), orderByKey(), startAt(sinceDate));
+    return onValue(
+      q,
+      (s) => cb(parseLevelLog(s.val())),
+      () => cb({}),
     );
   }
 

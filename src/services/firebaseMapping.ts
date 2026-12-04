@@ -10,6 +10,7 @@ import type {
   DeviceConfig,
   DeviceEvent,
   DeviceInfo,
+  LevelLog,
   DeviceState,
   EventType,
   Fault,
@@ -72,6 +73,8 @@ const EVENT_TYPES = [
   'node_online',
   'device_boot',
   'firmware_updated',
+  'leak_suspected',
+  'pump_slow',
 ] as const satisfies readonly EventType[];
 
 const infoSchema = z.object({
@@ -104,6 +107,11 @@ const stateSchema = z.object({
   // Controllers before 1.3.0 never report it, and they are always set up on the controller.
   setupDone: z.boolean().catch(true),
   schedulesKey: str.nullable().optional().catch(undefined),
+  scheduleWait: z
+    .object({ scheduleId: str, reason: z.enum(REJECTS) })
+    .nullable()
+    .optional()
+    .catch(undefined),
   ota: z
     .object({
       status: z.enum(['downloading', 'installing', 'restarting', 'failed', 'up_to_date']),
@@ -143,6 +151,8 @@ const eventSchema = z.object({
   skipReason: z.enum(REJECTS).optional().catch(undefined),
   battMv: num.optional().catch(undefined),
   fw: str.optional().catch(undefined),
+  dropPct: num.optional().catch(undefined),
+  slowerPct: num.optional().catch(undefined),
 });
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -204,6 +214,24 @@ export function parseSchedules(v: unknown): Schedule[] {
 }
 
 /** `/events` map → newest first (same order as the simulator). */
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const HOUR_KEY_RE = /^([01]\d|2[0-3])$/;
+
+/** Hourly levels (fw 1.8.0+): keeps only well-formed dates, hours and 0..100 values. */
+export function parseLevelLog(v: unknown): LevelLog {
+  const out: LevelLog = {};
+  if (!isObject(v)) return out;
+  for (const [date, hours] of Object.entries(v)) {
+    if (!DATE_KEY_RE.test(date) || !isObject(hours)) continue;
+    const day: Record<string, number> = {};
+    for (const [h, pct] of Object.entries(hours)) {
+      if (HOUR_KEY_RE.test(h) && typeof pct === 'number' && pct >= 0 && pct <= 100) day[h] = pct;
+    }
+    if (Object.keys(day).length) out[date] = day;
+  }
+  return out;
+}
+
 export function parseEvents(v: unknown): DeviceEvent[] {
   if (!isObject(v)) return [];
   const out: DeviceEvent[] = [];
@@ -342,6 +370,7 @@ export function releaseUpdates(uid: string, deviceId: string): Record<string, un
     [`${d}/public/claimed`]: false,
     [`${d}/schedules`]: null,
     [`${d}/events`]: null,
+    [`${d}/levels`]: null,
     [`users/${uid}/devices/${deviceId}`]: null,
   };
 }

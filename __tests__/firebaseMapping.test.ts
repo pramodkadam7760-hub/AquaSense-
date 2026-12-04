@@ -12,6 +12,7 @@ import {
   parsePublic,
   parseSchedules,
   parseState,
+  parseLevelLog,
   releaseUpdates,
   withoutUndefined,
 } from '@/services/firebaseMapping';
@@ -161,6 +162,7 @@ describe('claim / release updates', () => {
     expect(r['users/u1/devices/AQS-0A1B2C']).toBeNull();
     expect(r['devices/AQS-0A1B2C/events']).toBeNull();
     expect(r['devices/AQS-0A1B2C/info/pumpWatts']).toBeNull();
+    expect(r['devices/AQS-0A1B2C/levels']).toBeNull();
     expect(r['devices/AQS-0A1B2C/info/pricePaise']).toBeNull();
     expect(Object.keys(r)).not.toContain('devices/AQS-0A1B2C/config');
   });
@@ -209,5 +211,18 @@ describe('controller firmware updates', () => {
   it('keeps the new version on a firmware_updated event', () => {
     const [e] = parseEvents({ a: { type: 'firmware_updated', at: 2, fw: '1.5.1' } });
     expect(e).toMatchObject({ type: 'firmware_updated', fw: '1.5.1' });
+  });
+});
+
+describe('parseLevelLog', () => {
+  it('keeps well-formed dates, hours and 0..100 values only', () => {
+    expect(
+      parseLevelLog({
+        '2026-12-04': { '06': 82, '07': 80, '24': 5, x: 1, '08': 140, '09': 'a' },
+        yesterday: { '06': 50 },
+        '2026-12-05': {},
+      }),
+    ).toEqual({ '2026-12-04': { '06': 82, '07': 80 } });
+    expect(parseLevelLog(null)).toEqual({});
   });
 });

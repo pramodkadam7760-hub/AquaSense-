@@ -107,6 +107,15 @@ export const deviceNameSchema = z.string().trim().min(1, 'validation.nameRequire
 export const DEVICE_ID_RE = /^AQS-[0-9A-F]{6}$/;
 export const CLAIM_CODE_RE = /^[A-Za-z0-9]{8}$/;
 
+/**
+ * Claim codes are capitals and digits (tools/register-device.mjs). Whatever the customer types or
+ * the QR holds is turned into that form: capitals, no spaces or dashes ("ft7u 6e2y" → "FT7U6E2Y").
+ * The database compares the code exactly, so this must happen before every claim.
+ */
+export function normalizeClaimCode(code: string): string {
+  return code.replace(/[\s-]/g, '').toUpperCase();
+}
+
 export const claimQrSchema = z.object({
   deviceId: z.string().regex(DEVICE_ID_RE, 'validation.deviceIdFormat'),
   claim: z.string().regex(CLAIM_CODE_RE, 'validation.claimCodeFormat'),

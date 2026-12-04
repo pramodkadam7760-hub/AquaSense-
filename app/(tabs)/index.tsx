@@ -4,7 +4,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { BottomTabBarHeightContext } from 'expo-router/js-tabs';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ActivityIndicator,
@@ -42,12 +42,15 @@ import { useDeviceConfig } from '@/hooks/useDeviceConfig';
 import { useSelectedDevice } from '@/hooks/useDevices';
 import { useDeviceState } from '@/hooks/useDeviceState';
 import { useHeaderGradient } from '@/hooks/useHeaderGradient';
+import { useLevelLog } from '@/hooks/useLevelLog';
 import { useNow } from '@/hooks/useNow';
 import { useSchedules } from '@/hooks/useSchedules';
 import { DEFAULT_CONFIG } from '@/lib/defaults';
 import { formatAgo } from '@/lib/format';
+import { forecastLevelTime, hourlyUseRates } from '@/lib/insights';
 import { batteryPct, isOffline, levelBand, litres, loraBars, wifiBars } from '@/lib/level';
 import { nextFill } from '@/lib/scheduleText';
+import { addDays, formatTimeIst, istParts, istStartOfDay } from '@/lib/time';
 import { showToast } from '@/store/toastStore';
 import { font, useTheme } from '@/theme';
 
@@ -94,6 +97,13 @@ export default function HomeScreen() {
   const { state } = useDeviceState(deviceId, refreshKey);
   const { config, save: saveConfig } = useDeviceConfig(deviceId, refreshKey);
   const { schedules } = useSchedules(deviceId);
+  // "Enough water until about …": hourly levels of the last 7 days (controller fw 1.8.0+)
+  const levelLog = useLevelLog(deviceId, istParts(addDays(istStartOfDay(now), -8)).dateKey);
+  const hourNow = Math.floor(now / 3_600_000);
+  const useRates = useMemo(
+    () => hourlyUseRates(levelLog, hourNow * 3_600_000),
+    [levelLog, hourNow],
+  );
 
   const offline = isOffline(state, now);
   const level = state?.levelPct ?? null;
@@ -147,6 +157,10 @@ export default function HomeScreen() {
   const starting = !offline && state?.mode === 'STARTUP_DELAY';
   const fault = !offline && state?.mode === 'FAULT' ? state.fault : 'none';
   const next = nextFill(t, schedules, now);
+  const forecast =
+    !offline && !motorOn && level != null && state?.setupDone !== false
+      ? forecastLevelTime(useRates, level, startPct, now)
+      : null;
   const battLow = state?.nodeBattMv != null && batteryPct(state.nodeBattMv) < LOW_BATTERY_PCT;
 
   const live = offline
@@ -321,6 +335,27 @@ export default function HomeScreen() {
 
           <MotorButton deviceId={deviceId} state={state} config={config} now={now} />
 
+          {forecast && (
+            <GlassCard style={styles.forecast} enter={1}>
+              <IconTile name="timer-sand" size={40} />
+              <View style={styles.flex}>
+                <Text style={[typography.bodyStrong, { color: colors.text }]}>
+                  {forecast.overADay
+                    ? t('insights.overADay')
+                    : t(
+                        istParts(forecast.at).dateKey === istParts(now).dateKey
+                          ? 'insights.until'
+                          : 'insights.untilTomorrow',
+                        { time: formatTimeIst(forecast.at) },
+                      )}
+                </Text>
+                <Text style={[typography.caption, { color: colors.textMuted }]}>
+                  {autoRefill ? t('insights.thenAuto') : t('insights.thenManual')}
+                </Text>
+              </View>
+            </GlassCard>
+          )}
+
           {state && (
             <GlassCard style={styles.rows} enter={1}>
               <View style={styles.cardHead}>
@@ -403,6 +438,7 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   setupCard: { gap: 10 },
+  forecast: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   flex: { flex: 1 },
   flexShrink: { flexShrink: 1 },
   center: { justifyContent: 'center' },

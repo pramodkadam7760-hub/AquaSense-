@@ -188,6 +188,7 @@ describe('mock controller state machine (section 13)', () => {
 
   it('a scheduled fill waits for the rest time (up to 10 min) instead of skipping', () => {
     const w = world(30);
+    w.opts = { ...w.opts, restDivisor: 1 }; // the real 3-minute rest (the demo shortens it)
     w.appliedConfig = { ...w.appliedConfig, autoRefill: false };
     w.config = { ...w.config, autoRefill: false };
     let t = run(w, T0, 11_000); // start-up delay over
@@ -200,7 +201,11 @@ describe('mock controller state machine (section 13)', () => {
     writeSchedules(w, [
       { id: 'f1', type: 'fill', enabled: true, days: [1], time: `${hh}:${mm}`, updatedAt: T0 },
     ]);
+    t = runUntil(w, t, () => w.published?.scheduleWait?.reason === 'resting');
+    expect(w.published?.scheduleWait?.scheduleId).toBe('f1');
     t = runUntil(w, t, () => w.events.some((e) => e.type === 'motor_on' && e.scheduleId === 'f1'));
+    t = run(w, t, 61_000);
+    expect(w.published?.scheduleWait ?? null).toBeNull();
     expect(w.events.some((e) => e.type === 'schedule_skipped')).toBe(false);
   });
 
@@ -216,6 +221,29 @@ describe('mock controller state machine (section 13)', () => {
     expect(skips).toHaveLength(1);
     expect(skips[0]?.skipReason).toBe('tank_full');
     expect(w.events.some((e) => e.type === 'motor_on' && e.scheduleId === 'f1')).toBe(false);
+  });
+
+  it('a schedule edited to a later time runs again the same day', () => {
+    const w = world(60);
+    w.appliedConfig = { ...w.appliedConfig, autoRefill: false };
+    w.config = { ...w.config, autoRefill: false };
+    const fill = (time: string) => ({
+      id: 'f1',
+      type: 'fill' as const,
+      enabled: true,
+      days: [1],
+      time,
+      updatedAt: T0,
+    });
+    writeSchedules(w, [fill('00:01')]);
+    let t = runUntil(w, T0, () => w.live.motorOn); // 00:01 fill ran
+    t = runUntil(w, t, () => !w.live.motorOn, 900_000);
+    setLevel(w, 50, t);
+    writeSchedules(w, [fill('00:20')]); // same schedule, new time
+    t = runUntil(w, t, () => w.live.motorOn, 1_800_000);
+    const starts = w.events.filter((e) => e.type === 'motor_on' && e.scheduleId === 'f1');
+    expect(starts).toHaveLength(2);
+    expect(istParts(starts[1]!.at).minute).toBeGreaterThanOrEqual(20);
   });
 
   it('reports the key of the schedules it holds', () => {

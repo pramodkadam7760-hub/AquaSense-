@@ -14,8 +14,9 @@
 //                                   otherwise skipped with that reason
 //   - otherwise the pump starts through requestStart() and fills to Stop: every protection
 //     (max run, no-flow, sensor, link) applies as for any other start.
-// Each schedule runs at most once a day: the day it last ran or was skipped is kept in flash, so a
-// restart inside the window never runs it twice. Missed fills (no clock, power off, not set up)
+// Each fill time runs at most once a day: the day (and the time) it last ran or was skipped is kept
+// in flash, so a restart inside the window never runs it twice. Editing a schedule to a new time
+// makes the new time due again the same day (1.8.0 fix: 1.7.0 kept it "done" after an edit). Missed fills (no clock, power off, not set up)
 // are not run later. Pause windows are not offered in the app and are ignored.
 //
 // Clock: internet time (NTP) once Wi-Fi is up, else the Firebase server time (cloud_sync.h). The
@@ -28,7 +29,7 @@
 #define SCHED_NEAR_FULL_PCT  5       // skip when the level is this close to Stop
 #define IST_OFFSET_SEC       19800   // India Standard Time = UTC + 5:30 (no daylight saving)
 
-struct SchedRun { char id[24]; uint32_t day; };      // last IST day (days since 1970) it was decided
+struct SchedRun { char id[24]; uint32_t day; uint16_t minute; };   // last IST day + fill time decided
 static SchedRun schedRuns[SCHED_MAX] = {};           // same order as schedTable.s
 static bool     schedWaitLogged[SCHED_MAX] = {};
 static bool     sntpStarted = false;
@@ -66,7 +67,10 @@ void schedulesApply(const SchedTable& t) {
   for (int i = 0; i < t.count; i++) {
     strlcpy(r[i].id, t.s[i].id, sizeof(r[i].id));
     for (int j = 0; j < SCHED_MAX; j++)
-      if (schedRuns[j].id[0] && !strcmp(schedRuns[j].id, t.s[i].id)) r[i].day = schedRuns[j].day;
+      if (schedRuns[j].id[0] && !strcmp(schedRuns[j].id, t.s[i].id)) {
+        r[i].day = schedRuns[j].day;
+        r[i].minute = schedRuns[j].minute;
+      }
   }
   schedTable = t;
   memcpy(schedRuns, r, sizeof(r));
@@ -81,6 +85,7 @@ void schedulesApply(const SchedTable& t) {
 
 static void schedMarkDone(int i, uint32_t day) {
   schedRuns[i].day = day;
+  schedRuns[i].minute = schedTable.s[i].minute;
   schedWaitLogged[i] = false;
   prefs.putBytes("schedRun", schedRuns, sizeof(schedRuns));
 }
@@ -114,6 +119,8 @@ static void schedTry(int i, uint32_t day, bool lastChance) {
   }
 
   if (wait && !lastChance) {
+    strlcpy(schedWaitId, e.id, sizeof(schedWaitId));     // the app shows "fill waiting: <reason>"
+    schedWaitReason = wait;
     if (!schedWaitLogged[i]) {
       schedWaitLogged[i] = true;
       LOG("[SCHED] %s fill waiting (%s) - up to %d min", hm, wait, SCHED_GRACE_MIN);
@@ -141,6 +148,8 @@ void schedulesService() {
   bool valid = clockValid();
   if (valid && !clockWasValid) LOG("[CLOCK] %s", clockText().c_str());
   clockWasValid = valid;
+  schedWaitId[0] = 0;                                     // set again below while a fill waits
+  schedWaitReason = nullptr;
   if (!schedTable.count || !valid || !cfg.commissioned || wiz != WZ_OFF) return;
 
   time_t ist = time(nullptr) + IST_OFFSET_SEC;
@@ -155,7 +164,7 @@ void schedulesService() {
       int late = nowMin + back * 1440 - (int)e.minute;
       if (late < 0 || late >= SCHED_GRACE_MIN) continue;
       if (!(e.days & (1 << ((day + 3) % 7)))) continue;   // 1970-01-01 was a Thursday; bit 0 = Monday
-      if (schedRuns[i].day == day) continue;
+      if (schedRuns[i].day == day && schedRuns[i].minute == e.minute) continue;   // done (this time)
       schedTry(i, day, late >= SCHED_GRACE_MIN - 1);
     }
   }
@@ -173,6 +182,7 @@ void printSchedules() {
     for (int d = 0; d < 7; d++)
       if (e.days & (1 << d)) { if (days.length()) days += ","; days += SCHED_DAY_NAMES[d]; }
     Serial.printf("   %02u:%02u  %-28s %s%s\n", e.minute / 60, e.minute % 60, days.c_str(),
-                  e.enabled ? "on" : "off", today && schedRuns[i].day == today ? "  (done today)" : "");
+                  e.enabled ? "on" : "off",
+                  today && schedRuns[i].day == today && schedRuns[i].minute == e.minute ? "  (done today)" : "");
   }
 }

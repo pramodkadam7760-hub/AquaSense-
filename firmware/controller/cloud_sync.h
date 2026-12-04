@@ -75,7 +75,11 @@ struct CloudEvent {
   const char* fw;            // firmware_updated (new version)
   const char* skipReason;    // schedule_skipped (app RejectReason)
   char        scheduleId[24];// schedule_skipped / motor_on by schedule
+  int16_t     amount;        // leak_suspected: dropPct, pump_slow: slowerPct
 };
+
+// One hourly level for the app (insights.h). pct < 0 = delete that whole day (old data).
+struct CloudLevel { char date[11]; uint8_t hour; int8_t pct; };
 
 // Fill schedules from the app (spec section 9). Pause windows are not offered in the app, so
 // only `fill` entries are kept. `key` = "<entries>:<newest updatedAt>", the same key the app
@@ -84,7 +88,10 @@ struct SchedEntry { char id[24]; uint8_t days; uint16_t minute; bool enabled; };
 struct SchedTable { uint8_t count; SchedEntry s[SCHED_MAX]; char key[24]; };
 static SchedTable schedTable = {};                   // core 1 (schedules.h); loaded from flash
 char schedFiredId[24] = "";                          // schedule that started the pump last
+char schedWaitId[24] = "";                           // fill that is waiting right now ("" = none)
+const char* schedWaitReason = nullptr;               // why it waits (app RejectReason)
 void schedulesApply(const SchedTable& t);            // schedules.h
+void insightsReset(const char* why);                 // insights.h
 
 // Everything the app's `state` needs (spec DeviceState)
 struct CloudSnapshot {
@@ -102,6 +109,8 @@ struct CloudSnapshot {
   int16_t     rssi;
   float       snr;
   char        schedulesKey[24];       // key of the schedules held in flash ("" = none received yet)
+  char        waitId[24];             // a due fill waiting (rest time, start-up, sensor): its id
+  const char* waitReason;
 };
 
 static portMUX_TYPE   cloudLock = portMUX_INITIALIZER_UNLOCKED;
@@ -110,7 +119,8 @@ static CloudSettings  cloudLocal = {};               // core 1 writes, core 0 re
 static bool           cloudLocalSet = false;         // cfg.commissioned: only a set-up controller shares settings
 static bool           cloudReady = false;            // cloudSnap / cloudLocal filled at least once
 static QueueHandle_t  cloudEvents = nullptr, cloudCommands = nullptr,
-                      cloudAnswers = nullptr, cloudAppSettings = nullptr, cloudAppSchedules = nullptr;
+                      cloudAnswers = nullptr, cloudAppSettings = nullptr, cloudAppSchedules = nullptr,
+                      cloudLevels = nullptr;
 static volatile bool  cloudPublishWanted = false;    // core 1 -> core 0: send local settings
 static volatile bool  cloudDirty = false;            // local settings changed, not yet sent
 static volatile bool  cloudDirtySent = false;        // core 0 -> core 1: clear the flash flag
@@ -210,6 +220,14 @@ void cloudEventMotorOn(float levelPct, const char* reason) {
   CloudEvent e = { "motor_on", millis(), levelPct, reason, nullptr, 0, nullptr, 0 };
   if (!strcmp(reason, "schedule")) strlcpy(e.scheduleId, schedFiredId, sizeof(e.scheduleId));
   cloudQueueEvent(e);
+}
+void cloudEventInsight(const char* type, int16_t amount) {
+  CloudEvent e = { type, millis(), lastLevelPct, nullptr, nullptr, 0, nullptr, 0 };
+  e.amount = amount;
+  cloudQueueEvent(e);
+}
+void cloudQueueLevel(const CloudLevel& l) {
+  if (cloudLevels) xQueueSend(cloudLevels, &l, 0);
 }
 void cloudEventScheduleSkipped(const char* scheduleId, const char* reason) {
   CloudEvent e = { "schedule_skipped", millis(), lastLevelPct, nullptr, nullptr, 0, nullptr, 0 };
@@ -316,6 +334,7 @@ static void applyAppSettings(const CloudSettings& s) {
   if (levels) {
     lastLevelPct = distanceToLevel(lastDistanceCm);
     lastReadingValid = !isnan(lastLevelPct);
+    insightsReset("full/empty changed in the app");
   }
   if (!cfg.autoRefill) lowCount = 0;
   LOG("[CLOUD] Settings from the app applied: start %u%% stop %u%% auto refill %s | full %.0f cm "
@@ -353,6 +372,8 @@ void cloudService() {
     s.rssi = (int16_t)lastRssi;
     s.snr = lastSnr;
     strlcpy(s.schedulesKey, schedTable.key, sizeof(s.schedulesKey));
+    strlcpy(s.waitId, schedWaitId, sizeof(s.waitId));
+    s.waitReason = schedWaitId[0] ? schedWaitReason : nullptr;
     CloudSettings l = settingsFromCfg();
     portENTER_CRITICAL(&cloudLock);
     cloudSnap = s;
@@ -500,7 +521,8 @@ static int cloudLevelKey(float pct) { return isnan(pct) ? -1 : (int)lroundf(pct)
 static bool cloudStateChanged(const CloudSnapshot& a, const CloudSnapshot& b) {
   if (a.motorOn != b.motorOn || a.mode != b.mode || a.fault != b.fault || a.lastStop != b.lastStop ||
       a.lastStart != b.lastStart || a.nodeOnline != b.nodeOnline || a.setupDone != b.setupDone ||
-      cloudLevelKey(a.levelPct) != cloudLevelKey(b.levelPct) || strcmp(a.schedulesKey, b.schedulesKey))
+      cloudLevelKey(a.levelPct) != cloudLevelKey(b.levelPct) || strcmp(a.schedulesKey, b.schedulesKey) ||
+      strcmp(a.waitId, b.waitId) || a.waitReason != b.waitReason)
     return true;
   // During tank setup the app shows the distance live: send each whole-cm change
   return !a.setupDone && cloudLevelKey(a.distanceCm) != cloudLevelKey(b.distanceCm);
@@ -527,6 +549,12 @@ static bool cloudWriteState(const CloudSnapshot& s) {
   doc["fw"] = FW_VERSION;
   doc["setupDone"] = s.setupDone;
   if (s.schedulesKey[0]) doc["schedulesKey"] = s.schedulesKey; else doc["schedulesKey"] = nullptr;
+  if (s.waitId[0] && s.waitReason) {
+    doc["scheduleWait"]["scheduleId"] = s.waitId;
+    doc["scheduleWait"]["reason"] = s.waitReason;
+  } else {
+    doc["scheduleWait"] = nullptr;
+  }
   if (otaStatus) {
     JsonObject o = doc["ota"].to<JsonObject>();
     o["status"] = (const char*)otaStatus;
@@ -599,6 +627,8 @@ static bool cloudServiceEvents() {
     if (e.fw) doc["fw"] = e.fw;
     if (e.skipReason) doc["skipReason"] = e.skipReason;
     if (e.scheduleId[0]) doc["scheduleId"] = e.scheduleId;
+    if (!strcmp(e.type, "leak_suspected")) doc["dropPct"] = e.amount;
+    if (!strcmp(e.type, "pump_slow")) doc["slowerPct"] = e.amount;
     String body;
     serializeJson(doc, body);
     int code = cloudDb("POST", "/events", body);
@@ -728,6 +758,26 @@ static bool cloudFetchSettings() {
 static bool cloudServiceSettings() {
   if (cloudPublishWanted) return cloudPublishSettings();
   if (!cloudConfigFetched || millis() - cloudConfigAtMs >= CLOUD_CONFIG_POLL_MS) return cloudFetchSettings();
+  return true;
+}
+
+// ---- hourly levels (insights.h) -----------------------------------------------------------
+static bool cloudServiceLevels() {
+  CloudLevel l;
+  for (int i = 0; i < 4 && xQueuePeek(cloudLevels, &l, 0) == pdTRUE; i++) {
+    String sub = String("/levels/") + l.date;
+    int code;
+    if (l.pct < 0) {
+      code = cloudDb("DELETE", sub.c_str(), "");
+    } else {
+      char body[16];
+      snprintf(body, sizeof(body), "{\"%02u\":%d}", l.hour, l.pct);
+      code = cloudDb("PATCH", sub.c_str(), body);
+    }
+    if (code <= 0 || code == 401 || code >= 500) return false;   // try again later
+    if (code != 200) LOG("[CLOUD] Level %s %02u refused (HTTP %d) - dropped", l.date, l.hour, code);
+    xQueueReceive(cloudLevels, &l, 0);
+  }
   return true;
 }
 
@@ -989,6 +1039,7 @@ static bool cloudStep() {
   cloudStatusText = "connected";
   if (!cloudServiceAnswers()) return false;
   if (!cloudServiceEvents()) return false;
+  if (!cloudServiceLevels()) return false;
   if (!cloudServiceSettings()) return false;
   if (!cloudServiceSchedules()) return false;
   if (!cloudServiceAnswers()) return false;
@@ -1036,6 +1087,7 @@ void cloudBegin() {
   cloudAnswers     = xQueueCreate(8, sizeof(CloudAnswer));
   cloudAppSettings = xQueueCreate(1, sizeof(CloudSettings));
   cloudAppSchedules = xQueueCreate(1, sizeof(SchedTable));
+  cloudLevels      = xQueueCreate(30, sizeof(CloudLevel));   // a day of levels while offline
   cloudDirty = prefs.getUChar("cfgDirty", 0) == 1;
   otaBoot();                     // new firmware: verify it; last update rolled back: tell the app
 

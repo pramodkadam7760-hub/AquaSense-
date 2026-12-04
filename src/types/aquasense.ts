@@ -51,6 +51,8 @@ export interface DeviceState {
   fw: string;
   /** False until the tank has been set up (in the app or on the controller's setup page). */
   setupDone: boolean;
+  /** A due fill that is waiting (rest time, start-up delay, sensor) — fw 1.8.0+. */
+  scheduleWait?: ScheduleWait | null;
   /** Key of the fill schedules the controller holds ("<entries>:<newest updatedAt>", fw 1.7.0+). */
   schedulesKey?: string | null;
   /** Controller firmware update in progress or just finished (firmware 1.5.0+). */
@@ -146,6 +148,14 @@ export interface CommandResult {
   reason?: RejectReason;
 }
 
+export interface ScheduleWait {
+  scheduleId: string;
+  reason: RejectReason;
+}
+
+/** Hourly tank level from the controller (fw 1.8.0+): IST date "2026-12-04" → hour "06" → %. */
+export type LevelLog = Record<string, Record<string, number>>;
+
 export type EventType =
   | 'motor_on'
   | 'motor_off'
@@ -156,7 +166,10 @@ export type EventType =
   | 'node_offline'
   | 'node_online'
   | 'device_boot'
-  | 'firmware_updated';
+  | 'firmware_updated'
+  // fw 1.8.0+ (insights): two nights in a row with a drop while the pump was off / slower fills
+  | 'leak_suspected'
+  | 'pump_slow';
 export interface DeviceEvent {
   id: string;
   type: EventType;
@@ -170,6 +183,8 @@ export interface DeviceEvent {
   skipReason?: RejectReason; // schedule_skipped
   battMv?: number; // node_battery_low
   fw?: string; // firmware_updated (new version)
+  dropPct?: number; // leak_suspected: % lost overnight
+  slowerPct?: number; // pump_slow: % slower than the pump's normal speed
 }
 
 export interface NotificationPrefs {
@@ -178,6 +193,10 @@ export interface NotificationPrefs {
   faults: boolean;
   batteryLow: boolean;
   deviceOffline: boolean;
+  /** Possible leak (fw 1.8.0+) */
+  leak: boolean;
+  /** Pump filling slower than usual (fw 1.8.0+) */
+  pumpHealth: boolean;
 }
 
 // ---- App-side helper types (not stored in Firebase) ----
