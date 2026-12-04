@@ -208,10 +208,10 @@ describe('controller QR code', () => {
 
 describe('claim codes', () => {
   it('turns what the customer types into the stored form', () => {
-    expect(normalizeClaimCode('ft7u6e2y')).toBe('FT7U6E2Y');
-    expect(normalizeClaimCode(' FT7U-6E2Y ')).toBe('FT7U6E2Y');
-    expect(normalizeClaimCode('ft7u 6e2y')).toBe('FT7U6E2Y');
-    expect(CLAIM_CODE_RE.test(normalizeClaimCode('ft7u-6e2y'))).toBe(true);
-    expect(CLAIM_CODE_RE.test(normalizeClaimCode('ft7u6e2'))).toBe(false);
+    expect(normalizeClaimCode('abcd2345')).toBe('ABCD2345');
+    expect(normalizeClaimCode(' ABCD-2345 ')).toBe('ABCD2345');
+    expect(normalizeClaimCode('abcd 2345')).toBe('ABCD2345');
+    expect(CLAIM_CODE_RE.test(normalizeClaimCode('abcd-2345'))).toBe(true);
+    expect(CLAIM_CODE_RE.test(normalizeClaimCode('abcd234'))).toBe(false);
   });
 });
