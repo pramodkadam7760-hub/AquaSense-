@@ -103,3 +103,113 @@ export function summarizeAuthUsers(rawUsers, devices = []) {
       String(a.email || a.uid).localeCompare(String(b.email || b.uid)),
   );
 }
+
+/** Compare two semantic versions like "1.9.0" vs "1.8.6". */
+export function compareVersions(a, b) {
+  const left = String(a ?? '').split('.').map((n) => parseInt(n, 10) || 0);
+  const right = String(b ?? '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    const diff = (left[i] || 0) - (right[i] || 0);
+    if (diff) return diff;
+  }
+  return 0;
+}
+
+function intInRange(value, min, max, label) {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min || n > max) {
+    return { error: `${label} must be a whole number between ${min} and ${max}.` };
+  }
+  return { value: n };
+}
+
+function numInRange(value, min, max, label) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < min || n > max) {
+    return { error: `${label} must be between ${min} and ${max}.` };
+  }
+  return { value: Math.round(n * 10) / 10 };
+}
+
+/** Validate complete controller + dry-run + info settings matching firmware & RTDB rules. */
+export function validateAdminSettingsPayload(body) {
+  if (!body || typeof body !== 'object') return { ok: false, error: 'Missing settings body.' };
+
+  const fullCm = numInRange(body.fullCm, 25, 780, 'Full distance (cm)');
+  if (fullCm.error) return { ok: false, error: fullCm.error };
+  const emptyCm = numInRange(body.emptyCm, 45, 800, 'Empty distance (cm)');
+  if (emptyCm.error) return { ok: false, error: emptyCm.error };
+  if (emptyCm.value < fullCm.value + 20) {
+    return { ok: false, error: 'Empty distance must be at least 20 cm more than full distance.' };
+  }
+
+  const startPct = intInRange(body.startPct, 5, 80, 'Start level (%)');
+  if (startPct.error) return { ok: false, error: startPct.error };
+  const stopPct = intInRange(body.stopPct, 50, 100, 'Stop level (%)');
+  if (stopPct.error) return { ok: false, error: stopPct.error };
+  if (stopPct.value < startPct.value + 15) {
+    return { ok: false, error: 'Stop level must be at least 15% above start level.' };
+  }
+
+  if (typeof body.autoRefill !== 'boolean') {
+    return { ok: false, error: 'Auto refill must be true or false.' };
+  }
+
+  const minOffSec = intInRange(body.minOffSec, 30, 1800, 'Rest time (sec)');
+  if (minOffSec.error) return { ok: false, error: minOffSec.error };
+  const maxRunMin = intInRange(body.maxRunMin, 3, 240, 'Max run time (min)');
+  if (maxRunMin.error) return { ok: false, error: maxRunMin.error };
+
+  const noRiseMin = intInRange(body.noRiseMin, 2, 30, 'Dry-run check window (min)');
+  if (noRiseMin.error) return { ok: false, error: noRiseMin.error };
+  if (noRiseMin.value >= maxRunMin.value) {
+    return { ok: false, error: 'Dry-run check window must be less than max run time.' };
+  }
+  const noRisePct = intInRange(body.noRisePct, 1, 20, 'Dry-run minimum rise (%)');
+  if (noRisePct.error) return { ok: false, error: noRisePct.error };
+
+  const linkTimeoutSec = intInRange(body.linkTimeoutSec, 20, 600, 'Running link timeout (sec)');
+  if (linkTimeoutSec.error) return { ok: false, error: linkTimeoutSec.error };
+  const nodeOfflineSec = intInRange(body.nodeOfflineSec, 60, 3600, 'Sensor offline timeout (sec)');
+  if (nodeOfflineSec.error) return { ok: false, error: nodeOfflineSec.error };
+  const restoreDelaySec = intInRange(body.restoreDelaySec, 30, 600, 'Power-restore delay (sec)');
+  if (restoreDelaySec.error) return { ok: false, error: restoreDelaySec.error };
+
+  let infoPatch = null;
+  if (body.name !== undefined || body.tankLitres !== undefined) {
+    infoPatch = {};
+    if (body.name !== undefined) {
+      const name = String(body.name ?? '').trim();
+      if (name.length < 1 || name.length > 40) {
+        return { ok: false, error: 'Tank name must be 1 to 40 characters.' };
+      }
+      infoPatch.name = name;
+    }
+    if (body.tankLitres !== undefined) {
+      const tankLitres = intInRange(body.tankLitres, 100, 100000, 'Tank capacity (L)');
+      if (tankLitres.error) return { ok: false, error: tankLitres.error };
+      infoPatch.tankLitres = tankLitres.value;
+    }
+  }
+
+  return {
+    ok: true,
+    infoPatch,
+    config: {
+      fullCm: fullCm.value,
+      emptyCm: emptyCm.value,
+      startPct: startPct.value,
+      stopPct: stopPct.value,
+      autoRefill: body.autoRefill,
+      minOffSec: minOffSec.value,
+      maxRunMin: maxRunMin.value,
+    },
+    adminConfig: {
+      noRiseMin: noRiseMin.value,
+      noRisePct: noRisePct.value,
+      linkTimeoutSec: linkTimeoutSec.value,
+      nodeOfflineSec: nodeOfflineSec.value,
+      restoreDelaySec: restoreDelaySec.value,
+    },
+  };
+}

@@ -148,6 +148,10 @@
             ".validate": false
           }
         },
+        "adminConfig": {
+          ".read": "auth != null && auth.uid === 'device_' + $deviceId",
+          ".write": "auth != null && auth.uid === 'device_' + $deviceId && !root.child('retiredControllers').child($deviceId).exists()"
+        },
         "schedules": {
           ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && auth.uid === 'device_' + $deviceId)",
           "$scheduleId": {

@@ -48,10 +48,13 @@ extern const uint8_t x509_crt_bundle_end[]   asm("_binary_x509_crt_bundle_end");
 // ---------------------------------------------------------------------------
 //  Data swapped between the two cores
 // ---------------------------------------------------------------------------
-enum class CloudCmd : uint8_t { MOTOR_ON, MOTOR_OFF, RESET_FAULT, ACTIVATE, FACTORY_RESET, UPDATE_FIRMWARE };
+enum class CloudCmd : uint8_t {
+  MOTOR_ON, MOTOR_OFF, RESET_FAULT, ACTIVATE, FACTORY_RESET, UPDATE_FIRMWARE,
+  CALIB_FULL, CALIB_EMPTY, WATCH_ON, WATCH_OFF, PAIR_SCAN, PAIR_ID, UNPAIR, REBOOT
+};
 // `activate` = first-time tank setup done in the app (spec TankSetup), checked by commissionTank()
 struct CloudSetup { float emptyCm, fullCm, fillMin; int startPct, stopPct; bool autoRefill; };
-struct CloudCommand { char id[32]; CloudCmd cmd; CloudSetup setup; };
+struct CloudCommand { char id[32]; CloudCmd cmd; CloudSetup setup; uint32_t param; };
 struct CloudAnswer  { char id[32]; bool done; const char* reason; };   // reason = app RejectReason
 
 // The seven settings the app can see and change (spec DeviceConfig)
@@ -60,6 +63,13 @@ struct CloudSettings {
   uint8_t  startPct, stopPct;
   bool     autoRefill;
   uint16_t minOffSec, maxRunMin;
+};
+
+// Installer / service settings synced via /adminConfig (controller 1.9.0+)
+struct CloudAdminSettings {
+  uint8_t  noRiseMin, noRisePct;
+  uint16_t linkTimeoutSec, nodeOfflineSec, restoreDelaySec;
+  uint32_t nodeId;
 };
 
 // One history entry (spec DeviceEvent). Strings are literals, so they are safe on both cores.
@@ -116,14 +126,20 @@ struct CloudSnapshot {
 static portMUX_TYPE   cloudLock = portMUX_INITIALIZER_UNLOCKED;
 static CloudSnapshot  cloudSnap = {};                // core 1 writes, core 0 reads (cloudLock)
 static CloudSettings  cloudLocal = {};               // core 1 writes, core 0 reads (cloudLock)
+static CloudAdminSettings cloudLocalAdmin = {};      // core 1 writes, core 0 reads (cloudLock)
 static bool           cloudLocalSet = false;         // cfg.commissioned: only a set-up controller shares settings
 static bool           cloudReady = false;            // cloudSnap / cloudLocal filled at least once
 static QueueHandle_t  cloudEvents = nullptr, cloudCommands = nullptr,
-                      cloudAnswers = nullptr, cloudAppSettings = nullptr, cloudAppSchedules = nullptr,
+                      cloudAnswers = nullptr, cloudAppSettings = nullptr,
+                      cloudAdminSettings = nullptr, cloudAppSchedules = nullptr,
                       cloudLevels = nullptr;
 static volatile bool  cloudPublishWanted = false;    // core 1 -> core 0: send local settings
+static volatile bool  cloudAdminPublishWanted = false; // core 1 -> core 0: send adminConfig
 static volatile bool  cloudDirty = false;            // local settings changed, not yet sent
 static volatile bool  cloudDirtySent = false;        // core 0 -> core 1: clear the flash flag
+static volatile bool  cloudConfigSyncNow = false;    // core 0 -> core 0: immediate settings refresh
+static volatile bool  cloudRebootWanted = false;     // core 1 -> core 1 once answers flushed
+static volatile uint32_t cloudRebootAtMs = 0;
 static const char* volatile cloudStatusText = "not provisioned";
 static volatile bool  cloudEverConnected = false;    // reached Firebase since boot (OTA keeps the update)
 
@@ -207,6 +223,9 @@ const char* appReject(StartResult r) {
 // Returns nullptr when saved, or the app RejectReason.
 static const char* commissionTank(float emptyCm, float fullCm, float minutes, int startPct,
                                   int stopPct, bool autoRefill, const char* from);
+bool applySetting(const String& key, float val);
+void pairWith(uint32_t nodeId, const char* how);
+void saveConfig();
 
 // ---------------------------------------------------------------------------
 //  Core 1 side: called from the control loop
@@ -250,19 +269,26 @@ static CloudSettings settingsFromCfg() {
   return { cfg.fullCm, cfg.emptyCm, cfg.startPct, cfg.stopPct, cfg.autoRefill != 0,
            cfg.minOffSec, cfg.maxRunMin };
 }
+static CloudAdminSettings adminSettingsFromCfg() {
+  return { cfg.noRiseMin, cfg.noRisePct, cfg.linkTimeoutSec, cfg.nodeOfflineSec,
+           cfg.restoreDelaySec, cfg.nodeId };
+}
 
 // A setting changed on the controller itself (setup page, app tank setup, Serial, factory): send it
 // to the app. The copy core 0 sends is refreshed right here, before the flag, so it can never send
 // (or delete) an older copy. The flash flag makes it survive a reboot without internet.
 void cloudSettingsChanged() {
   CloudSettings l = settingsFromCfg();
+  CloudAdminSettings a = adminSettingsFromCfg();
   portENTER_CRITICAL(&cloudLock);
   cloudLocal = l;
+  cloudLocalAdmin = a;
   cloudLocalSet = cfg.commissioned != 0;
   portEXIT_CRITICAL(&cloudLock);
   prefs.putUChar("cfgDirty", 1);
   cloudDirty = true;
   cloudPublishWanted = true;
+  cloudAdminPublishWanted = true;
 }
 
 static void runCloudCommand(const CloudCommand& c, CloudAnswer& a) {
@@ -309,6 +335,56 @@ static void runCloudCommand(const CloudCommand& c, CloudAnswer& a) {
       LOG("[CLOUD] App: tank setup -> %s", a.done ? "saved, tank active" : a.reason);
       break;
     }
+    case CloudCmd::CALIB_FULL:
+    case CloudCmd::CALIB_EMPTY: {
+      float dist = (setupDistanceCm > 0 && millis() - setupReadingMs < 60000UL) ? setupDistanceCm : lastDistanceCm;
+      if (dist <= 0 || !isfinite(dist)) { a.reason = "level_unknown"; break; }
+      bool ok = applySetting(c.cmd == CloudCmd::CALIB_FULL ? "full" : "empty", dist);
+      a.done = ok;
+      if (!ok) a.reason = "invalid_settings";
+      break;
+    }
+    case CloudCmd::WATCH_ON: {
+      unsigned long mins = c.param >= 1 && c.param <= 60 ? c.param : 10;
+      watchUntil = millis() + mins * 60000UL;
+      a.done = true;
+      LOG("[CLOUD] Admin: watch %lu min", mins);
+      break;
+    }
+    case CloudCmd::WATCH_OFF:
+      watchUntil = 0;
+      a.done = true;
+      LOG("[CLOUD] Admin: watch off");
+      break;
+    case CloudCmd::PAIR_SCAN:
+      if (relayOn) { a.reason = "already_running"; break; }
+      pairUntil = millis() + (unsigned long)PAIRING_WINDOW_SEC * 1000UL;
+      a.done = true;
+      LOG("[CLOUD] Admin: pairing window opened (%d s)", PAIRING_WINDOW_SEC);
+      break;
+    case CloudCmd::PAIR_ID:
+      if (relayOn) { a.reason = "already_running"; break; }
+      if (c.param == 0) { a.reason = "invalid_settings"; break; }
+      pairWith(c.param, "admin");
+      a.done = true;
+      break;
+    case CloudCmd::UNPAIR:
+      if (relayOn) { a.reason = "already_running"; break; }
+      cfg.nodeId = 0;
+      saveConfig();
+      rxCount = 0;
+      everHeardNode = false;
+      cloudSettingsChanged();
+      a.done = true;
+      LOG("[CLOUD] Admin: unpaired Tank Node");
+      break;
+    case CloudCmd::REBOOT:
+      if (relayOn) { a.reason = "already_running"; break; }
+      cloudRebootAtMs = 0;
+      cloudRebootWanted = true;
+      a.done = true;
+      LOG("[CLOUD] Admin: restarting controller");
+      break;
   }
 }
 
@@ -343,6 +419,27 @@ static void applyAppSettings(const CloudSettings& s) {
   addEvent("Settings changed in the app");
 }
 
+// Dry-run and sensor/power safety settings changed in the admin dashboard.
+static void applyAdminSettings(const CloudAdminSettings& a) {
+  Config c = cfg;
+  c.noRiseMin = a.noRiseMin;
+  c.noRisePct = a.noRisePct;
+  c.linkTimeoutSec = a.linkTimeoutSec;
+  c.nodeOfflineSec = a.nodeOfflineSec;
+  c.restoreDelaySec = a.restoreDelaySec;
+  String err;
+  if (!validateConfig(c, err)) {
+    LOG("[CLOUD] Installer settings rejected (%s) - sending active settings back", err.c_str());
+    cloudAdminPublishWanted = true;
+    return;
+  }
+  cfg = c;
+  saveConfig();
+  LOG("[CLOUD] Installer settings applied: dry-run %u%% / %u min | link %u s offline %u s restore %u s",
+      cfg.noRisePct, cfg.noRiseMin, cfg.linkTimeoutSec, cfg.nodeOfflineSec, cfg.restoreDelaySec);
+  addEvent("Installer settings changed");
+}
+
 static void otaService(bool cloudOk);   // ota_update.h
 
 // Copies the current controller state into the thread-safe snapshot for core 0.
@@ -371,9 +468,11 @@ void cloudPushSnapshot() {
   strlcpy(s.waitId, schedWaitId, sizeof(s.waitId));
   s.waitReason = schedWaitId[0] ? schedWaitReason : nullptr;
   CloudSettings l = settingsFromCfg();
+  CloudAdminSettings a = adminSettingsFromCfg();
   portENTER_CRITICAL(&cloudLock);
   cloudSnap = s;
   cloudLocal = l;
+  cloudLocalAdmin = a;
   cloudLocalSet = cfg.commissioned != 0;
   cloudReady = true;
   portEXIT_CRITICAL(&cloudLock);
@@ -406,11 +505,20 @@ void cloudService() {
   }
   CloudSettings in;
   if (xQueueReceive(cloudAppSettings, &in, 0) == pdTRUE) applyAppSettings(in);
+  CloudAdminSettings adm;
+  if (xQueueReceive(cloudAdminSettings, &adm, 0) == pdTRUE) applyAdminSettings(adm);
   static SchedTable st;                                 // static: too big for the loop's stack
   if (xQueueReceive(cloudAppSchedules, &st, 0) == pdTRUE) schedulesApply(st);
   if (cloudDirtySent) {
     cloudDirtySent = false;
     if (!cloudDirty) prefs.remove("cfgDirty");
+  }
+  if (cloudRebootWanted && cloudRebootAtMs && (int32_t)(millis() - cloudRebootAtMs) >= 0 && !relayOn) {
+    cloudRebootWanted = false;
+    LOG("[CLOUD] Restarting controller");
+    Serial.flush();
+    delay(100);
+    ESP.restart();
   }
 }
 
@@ -691,6 +799,7 @@ static bool cloudServiceAnswers() {
     if (!cloudAnswer(a.id, a.done ? "done" : "rejected", a.reason)) return false;
     xQueueReceive(cloudAnswers, &a, 0);
   }
+  if (cloudRebootWanted && !cloudRebootAtMs) cloudRebootAtMs = millis() + 250;
   return true;
 }
 
@@ -790,6 +899,76 @@ static bool cloudFetchSettings() {
 static bool cloudServiceSettings() {
   if (cloudPublishWanted) return cloudPublishSettings();
   if (!cloudConfigFetched || millis() - cloudConfigAtMs >= CLOUD_CONFIG_POLL_MS) return cloudFetchSettings();
+  return true;
+}
+
+// ---- admin / installer settings (/adminConfig) --------------------------------------------
+static uint32_t cloudAdminAtMs = 0;
+static bool     cloudAdminFetched = false;
+
+static bool cloudAdminSettingsDiffer(const CloudAdminSettings& a, const CloudAdminSettings& b) {
+  return a.noRiseMin != b.noRiseMin || a.noRisePct != b.noRisePct ||
+         a.linkTimeoutSec != b.linkTimeoutSec || a.nodeOfflineSec != b.nodeOfflineSec ||
+         a.restoreDelaySec != b.restoreDelaySec;
+}
+
+static bool cloudPublishAdminSettings() {
+  CloudAdminSettings l;
+  portENTER_CRITICAL(&cloudLock);
+  l = cloudLocalAdmin;
+  portEXIT_CRITICAL(&cloudLock);
+  cloudAdminPublishWanted = false;
+  JsonDocument doc;
+  doc["noRiseMin"] = l.noRiseMin;
+  doc["noRisePct"] = l.noRisePct;
+  doc["linkTimeoutSec"] = l.linkTimeoutSec;
+  doc["nodeOfflineSec"] = l.nodeOfflineSec;
+  doc["restoreDelaySec"] = l.restoreDelaySec;
+  doc["nodeId"] = l.nodeId;
+  doc["updatedAt"][".sv"] = "timestamp";
+  doc["updatedBy"] = cloudUid;
+  String body;
+  serializeJson(doc, body);
+  int code = cloudDb("PUT", "/adminConfig", body);
+  if (code <= 0 || code == 401 || code >= 500) { cloudAdminPublishWanted = true; return false; }
+  if (code == 200) LOG("[CLOUD] Installer settings sent to admin dashboard");
+  else LOG("[CLOUD] Admin settings write failed (HTTP %d)", code);
+  return true;
+}
+
+static bool cloudFetchAdminSettings() {
+  String resp;
+  int code = cloudDb("GET", "/adminConfig", "", &resp);
+  if (code != 200) return code > 0 && code != 401 && code < 500;
+  cloudAdminAtMs = millis();
+  cloudAdminFetched = true;
+  JsonDocument doc;
+  if (deserializeJson(doc, resp) || doc.isNull()) return cloudPublishAdminSettings();
+  for (const char* k : { "noRiseMin", "noRisePct", "linkTimeoutSec", "nodeOfflineSec", "restoreDelaySec" })
+    if (!doc[k].is<int>()) return cloudPublishAdminSettings();
+  CloudAdminSettings adm = {
+    (uint8_t)(doc["noRiseMin"] | 0), (uint8_t)(doc["noRisePct"] | 0),
+    (uint16_t)(doc["linkTimeoutSec"] | 0), (uint16_t)(doc["nodeOfflineSec"] | 0),
+    (uint16_t)(doc["restoreDelaySec"] | 0), (uint32_t)(doc["nodeId"] | 0)
+  };
+  CloudAdminSettings l;
+  portENTER_CRITICAL(&cloudLock);
+  l = cloudLocalAdmin;
+  portEXIT_CRITICAL(&cloudLock);
+  bool nodeDiffers = adm.nodeId != l.nodeId;
+  if (!cloudAdminSettingsDiffer(adm, l)) {
+    if (nodeDiffers) return cloudPublishAdminSettings();
+    return true;
+  }
+  if (strcmp(doc["updatedBy"] | "", cloudUid) == 0) return cloudPublishAdminSettings();
+  xQueueOverwrite(cloudAdminSettings, &adm);
+  return true;
+}
+
+static bool cloudServiceAdminSettings() {
+  if (!cloudReady) return true;
+  if (cloudAdminPublishWanted) return cloudPublishAdminSettings();
+  if (!cloudAdminFetched || millis() - cloudAdminAtMs >= CLOUD_CONFIG_POLL_MS) return cloudFetchAdminSettings();
   return true;
 }
 
@@ -962,6 +1141,18 @@ static bool cloudExamine(const char* id, JsonVariantConst cmd, bool tidy) {
   else if (!strcmp(name, "reset_fault")) c.cmd = CloudCmd::RESET_FAULT;
   else if (!strcmp(name, "factory_reset")) c.cmd = CloudCmd::FACTORY_RESET;
   else if (!strcmp(name, "update_firmware")) c.cmd = CloudCmd::UPDATE_FIRMWARE;
+  else if (!strcmp(name, "sync_config")) {
+    cloudConfigSyncNow = true;
+    return cloudAnswer(id, "done", nullptr);
+  }
+  else if (!strcmp(name, "calib_full"))  c.cmd = CloudCmd::CALIB_FULL;
+  else if (!strcmp(name, "calib_empty")) c.cmd = CloudCmd::CALIB_EMPTY;
+  else if (!strcmp(name, "watch"))     { c.cmd = CloudCmd::WATCH_ON; c.param = (uint32_t)(cmd["minutes"] | 10); }
+  else if (!strcmp(name, "watch_off"))   c.cmd = CloudCmd::WATCH_OFF;
+  else if (!strcmp(name, "pair"))        c.cmd = CloudCmd::PAIR_SCAN;
+  else if (!strcmp(name, "pair_id"))   { c.cmd = CloudCmd::PAIR_ID; c.param = (uint32_t)(cmd["nodeId"] | 0); }
+  else if (!strcmp(name, "unpair"))      c.cmd = CloudCmd::UNPAIR;
+  else if (!strcmp(name, "reboot"))      c.cmd = CloudCmd::REBOOT;
   else if (!strcmp(name, "activate")) {
     JsonVariantConst t = cmd["settings"];
     if (!t.is<JsonObjectConst>()) return cloudAnswer(id, "rejected", "invalid_settings");
@@ -1064,8 +1255,14 @@ static bool cloudStep() {
     if (code != 200) { LOG("[CLOUD] info write failed (HTTP %d)", code); return false; }
     cloudStateSent = false;          // full state right away (it also sets the clock)
     cloudConfigFetched = false;      // and compare settings right away
+    cloudAdminFetched = false;       // and installer/dry-run settings right away
     cloudSchedFetched = false;       // and schedules
     cloudFreshLogin = false;
+  }
+  if (cloudConfigSyncNow) {
+    cloudConfigSyncNow = false;
+    cloudConfigFetched = false;
+    cloudAdminFetched = false;
   }
   if (!cloudServiceState()) return false;
   cloudStatusText = "connected";
@@ -1075,6 +1272,8 @@ static bool cloudStep() {
   if (!cloudServiceLevels()) return false;
   if (!cloudFlushUrgentState()) return false;
   if (!cloudServiceSettings()) return false;
+  if (!cloudFlushUrgentState()) return false;
+  if (!cloudServiceAdminSettings()) return false;
   if (!cloudFlushUrgentState()) return false;
   if (!cloudServiceSchedules()) return false;
   if (!cloudFlushUrgentState()) return false;
@@ -1124,9 +1323,11 @@ void cloudBegin() {
   cloudCommands    = xQueueCreate(4, sizeof(CloudCommand));
   cloudAnswers     = xQueueCreate(8, sizeof(CloudAnswer));
   cloudAppSettings = xQueueCreate(1, sizeof(CloudSettings));
+  cloudAdminSettings = xQueueCreate(1, sizeof(CloudAdminSettings));
   cloudAppSchedules = xQueueCreate(1, sizeof(SchedTable));
   cloudLevels      = xQueueCreate(30, sizeof(CloudLevel));   // a day of levels while offline
   cloudDirty = prefs.getUChar("cfgDirty", 0) == 1;
+  cloudAdminPublishWanted = cloudDirty;
   otaBoot();                     // new firmware: verify it; last update rolled back: tell the app
 
   struct { char id[11]; char key[17]; } label = {};

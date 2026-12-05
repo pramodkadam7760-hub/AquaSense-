@@ -100,7 +100,7 @@
 // ============================================================================
 //  FIXED PRODUCT CONSTANTS
 // ============================================================================
-#define FW_VERSION              "1.8.6"
+#define FW_VERSION              "1.9.0"
 #define SENSOR_BLIND_ZONE_CM    20.0f     // AJ-SR04M cannot see closer than this
 #define START_CONFIRM_COUNT     2         // consecutive low readings before start
 #define STOP_CONFIRM_COUNT      2         // consecutive full readings before stop
@@ -840,6 +840,7 @@ void pairWith(uint32_t nodeId, const char* how) {
   cfg.nodeId = nodeId;
   wizCfg.nodeId = nodeId;
   saveConfig();
+  cloudSettingsChanged();
   pairUntil = 0;
   rxCount = 0;
   everHeardNode = false;
@@ -1409,7 +1410,7 @@ void handleCommand(String line) {
   }
   else if (cmd == "unpair") {
     if (relayOn) { stopMotor(StopReason::MANUAL); enterState(State::RESTING); }
-    cfg.nodeId = 0; saveConfig(); rxCount = 0; everHeardNode = false;
+    cfg.nodeId = 0; saveConfig(); cloudSettingsChanged(); rxCount = 0; everHeardNode = false;
     LOG("[CLI] Unpaired - type 'pair' to pair a Tank Node");
   }
   else if (cmd == "setup") wizStart();

@@ -5,7 +5,12 @@ import { applicationDefault, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getDatabase } from 'firebase-admin/database';
 import { GoogleAuth } from 'google-auth-library';
-import { summarizeAuthUsers, waterAnalytics } from './dashboard-utils.mjs';
+import {
+  compareVersions,
+  summarizeAuthUsers,
+  validateAdminSettingsPayload,
+  waterAnalytics,
+} from './dashboard-utils.mjs';
 
 const appEnv = process.env.APP_ENV === 'production' ? 'prod' : 'dev';
 const firebaseConfigPath = fileURLToPath(
@@ -87,7 +92,7 @@ async function requireAdmin(req, res) {
       json(res, 403, { error: 'This account does not have admin access.' });
       return false;
     }
-    return true;
+    return decoded;
   } catch {
     json(res, 401, { error: 'Your session expired. Please sign in again.' });
     return false;
@@ -301,17 +306,26 @@ const server = createServer(async (req, res) => {
         json(res, 400, { error: 'Invalid controller ID.' });
         return;
       }
-      const [events, levels, commands, info] = await Promise.all([
+      const [events, levels, commands, info, state, config, adminConfig] = await Promise.all([
         db.ref(`devices/${deviceId}/events`).get(),
         db.ref(`devices/${deviceId}/levels`).get(),
         db.ref(`devices/${deviceId}/commands`).get(),
         db.ref(`devices/${deviceId}/info`).get(),
+        db.ref(`devices/${deviceId}/state`).get(),
+        db.ref(`devices/${deviceId}/config`).get(),
+        db.ref(`devices/${deviceId}/adminConfig`).get(),
       ]);
+      const infoVal = info.val() ?? null;
+      const stateVal = state.val() ?? null;
       const eventData = events.val() ?? {};
-      const tankLitres = Number(info.val()?.tankLitres) || null;
+      const tankLitres = Number(infoVal?.tankLitres) || null;
       json(res, 200, {
         deviceId,
         tankLitres,
+        info: infoVal,
+        state: stateVal,
+        config: config.val() ?? null,
+        adminConfig: adminConfig.val() ?? null,
         events: eventData,
         levels: levels.val() ?? {},
         commands: commands.val() ?? {},
@@ -341,6 +355,10 @@ const server = createServer(async (req, res) => {
         const updatedAt = Number(state.updatedAt) || 0;
         res.write(`data: ${JSON.stringify({
           levelPct: Number.isFinite(state.levelPct) ? state.levelPct : null,
+          distanceCm: Number.isFinite(state.distanceCm) ? state.distanceCm : null,
+          fw: state.fw || null,
+          mode: state.mode || null,
+          setupDone: state.setupDone === true,
           updatedAt,
           online: updatedAt > 0 && Date.now() - updatedAt <= OFFLINE_AFTER_MS,
           nodeOnline: state.nodeOnline === true,
@@ -373,6 +391,144 @@ const server = createServer(async (req, res) => {
         clearInterval(heartbeat);
         fleetClients.delete(res);
       });
+      return;
+    }
+    const settingsMatch = url.pathname.match(/^\/api\/devices\/([^/]+)\/settings$/);
+    if (req.method === 'PUT' && settingsMatch) {
+      const adminUser = await requireAdmin(req, res);
+      if (!adminUser) return;
+      const [, deviceId] = settingsMatch;
+      if (!validControllerId(deviceId)) {
+        json(res, 400, { error: 'Invalid controller ID.' });
+        return;
+      }
+      const body = await readJson(req);
+      const parsed = validateAdminSettingsPayload(body);
+      if (!parsed.ok) {
+        json(res, 400, { error: parsed.error });
+        return;
+      }
+      const [stateSnap, existingAdminSnap] = await Promise.all([
+        db.ref(`devices/${deviceId}/state`).get(),
+        db.ref(`devices/${deviceId}/adminConfig`).get(),
+      ]);
+      const now = Date.now();
+      const updatedBy = `admin_${adminUser.uid}`;
+      const existingNodeId = Number(existingAdminSnap.val()?.nodeId) || 0;
+      const configWrite = { ...parsed.config, updatedAt: now, updatedBy };
+      const adminWrite = { ...parsed.adminConfig, nodeId: existingNodeId, updatedAt: now, updatedBy };
+      const tasks = [
+        db.ref(`devices/${deviceId}/config`).set(configWrite),
+        db.ref(`devices/${deviceId}/adminConfig`).set(adminWrite),
+      ];
+      if (parsed.infoPatch && Object.keys(parsed.infoPatch).length) {
+        tasks.push(db.ref(`devices/${deviceId}/info`).update(parsed.infoPatch));
+      }
+      await Promise.all(tasks);
+
+      const fw = String(stateSnap.val()?.fw || '');
+      const supportsLiveAdminSync = compareVersions(fw, '1.9.0') >= 0;
+      if (supportsLiveAdminSync) {
+        await db.ref(`devices/${deviceId}/commands`).push({
+          cmd: 'sync_config',
+          by: updatedBy,
+          at: now,
+          status: 'pending',
+        });
+      }
+      json(res, 200, {
+        saved: true,
+        config: configWrite,
+        adminConfig: adminWrite,
+        infoPatch: parsed.infoPatch,
+        supportsLiveAdminSync,
+      });
+      return;
+    }
+    const commandMatch = url.pathname.match(/^\/api\/devices\/([^/]+)\/command$/);
+    if (req.method === 'POST' && commandMatch) {
+      const adminUser = await requireAdmin(req, res);
+      if (!adminUser) return;
+      const [, deviceId] = commandMatch;
+      if (!validControllerId(deviceId)) {
+        json(res, 400, { error: 'Invalid controller ID.' });
+        return;
+      }
+      const body = await readJson(req);
+      const cmd = String(body.cmd || '');
+      const ALLOWED_CMDS = new Set([
+        'motor_on', 'motor_off', 'reset_fault', 'update_firmware', 'factory_reset',
+        'calib_full', 'calib_empty', 'watch', 'watch_off', 'pair', 'pair_id', 'unpair', 'reboot',
+        'activate',
+      ]);
+      if (!ALLOWED_CMDS.has(cmd)) {
+        json(res, 400, { error: 'Unsupported command.' });
+        return;
+      }
+      const payload = { cmd, by: `admin_${adminUser.uid}`, at: Date.now(), status: 'pending' };
+      if (cmd === 'pair_id') {
+        const nodeId = Number(body.nodeId);
+        if (!Number.isInteger(nodeId) || nodeId <= 0 || nodeId > 0xffffff) {
+          json(res, 400, { error: 'Enter a valid Tank Node ID (1 to 16777215).' });
+          return;
+        }
+        payload.nodeId = nodeId;
+      }
+      if (cmd === 'watch') {
+        const mins = body.minutes == null ? 10 : Number(body.minutes);
+        if (!Number.isInteger(mins) || mins < 1 || mins > 60) {
+          json(res, 400, { error: 'Watch duration must be 1 to 60 minutes.' });
+          return;
+        }
+        payload.minutes = mins;
+      }
+      if (cmd === 'activate') {
+        const s = body.settings;
+        const fullCm = Number(s?.fullCm), emptyCm = Number(s?.emptyCm), fillMin = Number(s?.fillMin);
+        const startPct = Number(s?.startPct), stopPct = Number(s?.stopPct);
+        if (!Number.isFinite(fullCm) || fullCm < 25 || !Number.isFinite(emptyCm) || emptyCm > 800 ||
+            emptyCm < fullCm + 20 || !Number.isFinite(fillMin) || fillMin < 2 || fillMin > 160 ||
+            !Number.isInteger(startPct) || startPct < 5 || startPct > 80 ||
+            !Number.isInteger(stopPct) || stopPct < 50 || stopPct > 100 || stopPct < startPct + 15 ||
+            typeof s?.autoRefill !== 'boolean') {
+          json(res, 400, { error: 'Invalid tank setup values.' });
+          return;
+        }
+        payload.settings = {
+          emptyCm: Math.round(emptyCm * 10) / 10,
+          fullCm: Math.round(fullCm * 10) / 10,
+          fillMin: Math.round(fillMin),
+          startPct,
+          stopPct,
+          autoRefill: s.autoRefill,
+        };
+      }
+
+      const cmdRef = db.ref(`devices/${deviceId}/commands`).push();
+      const result = await new Promise((resolve) => {
+        let settled = false;
+        const finish = (outcome) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          cmdRef.off('value', onVal);
+          resolve(outcome);
+        };
+        const onVal = (snap) => {
+          const val = snap.val();
+          if (!val || val.status === 'pending') return;
+          finish({ status: val.status, reason: val.reason ?? null });
+        };
+        const timer = setTimeout(() => {
+          void cmdRef.remove().catch(() => undefined);
+          finish({ status: 'timeout', reason: null });
+        }, 10_000);
+        cmdRef.on('value', onVal, () => finish({ status: 'timeout', reason: null }));
+        req.on('close', () => finish({ status: 'closed', reason: null }));
+        void cmdRef.set(payload).catch(() => finish({ status: 'error', reason: 'write_failed' }));
+      });
+      if (result.status === 'closed') return;
+      json(res, 200, { commandId: cmdRef.key, ...result });
       return;
     }
     const deleteLogsMatch = url.pathname.match(

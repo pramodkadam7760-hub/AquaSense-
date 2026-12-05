@@ -138,6 +138,21 @@
       .logs-tab { padding: 8px 12px; border: 0; border-radius: 9px 9px 0 0; color: var(--muted); background: transparent; font-weight: 700; cursor: pointer; }
       .logs-tab.active { color: #274db0; background: var(--blue-soft); }
       .logs-content { flex: 1; overflow: auto; padding: 8px 22px 18px; }
+      .settings-wrap { display: grid; gap: 14px; padding: 14px 0 8px; }
+      .settings-card { padding: 15px 16px; border: 1px solid var(--line); border-radius: 14px; background: #fbfcff; }
+      .settings-card h4 { margin: 0 0 4px; font-size: 14px; font-weight: 750; }
+      .settings-help { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+      .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 11px; }
+      .settings-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 650; color: #4a5970; }
+      .settings-input { padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: white; font-size: 13px; color: var(--ink); }
+      .settings-check { display: flex; align-items: center; gap: 8px; padding-top: 22px; font-size: 13px; font-weight: 650; color: var(--ink); cursor: pointer; }
+      .settings-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+      .settings-notice { font-size: 12px; font-weight: 650; color: var(--green); }
+      .settings-notice.error { color: var(--red); }
+      .settings-banner { padding: 10px 12px; border-radius: 10px; font-size: 12px; line-height: 1.45; color: var(--amber); background: var(--amber-soft); }
+      .action-grid { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      .pair-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; padding-top: 10px; border-top: 1px solid #e9eef6; }
+      .pair-row .settings-input { width: 155px; }
       .log-entry { display: grid; grid-template-columns: 190px 160px minmax(0, 1fr); gap: 12px; align-items: start; padding: 12px 0; border-bottom: 1px solid #edf0f5; }
       .log-time { color: #52627a; font-size: 12px; }
       .log-kind { font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
@@ -332,9 +347,77 @@
             <button class="logs-tab" data-log-tab="sensor" role="tab" type="button">Sensor</button>
             <button class="logs-tab" data-log-tab="levels" role="tab" type="button">Tank levels</button>
             <button class="logs-tab" data-log-tab="commands" role="tab" type="button">Commands</button>
+            <button class="logs-tab" data-log-tab="settings" role="tab" type="button">Settings &amp; setup</button>
           </div>
           <div id="logs-content" class="logs-content" role="tabpanel"></div>
-          <div class="logs-footer">
+          <div id="settings-panel" class="logs-content" role="tabpanel" hidden>
+            <div class="settings-wrap">
+              <div id="settings-fw-note" class="settings-banner" hidden></div>
+              <form id="settings-form" class="settings-wrap" style="padding:0">
+                <section class="settings-card">
+                  <h4>Dry-run protection (NO_FLOW)</h4>
+                  <p class="settings-help">Stops the pump if the tank does not rise by the minimum % within the check window. Auto-retries up to 3 times every 30 min before latching.</p>
+                  <div class="settings-grid">
+                    <label class="settings-field">Check window (min, 2–30)<input id="cfg-noRiseMin" class="settings-input" type="number" min="2" max="30" step="1" required /></label>
+                    <label class="settings-field">Minimum rise (%, 1–20)<input id="cfg-noRisePct" class="settings-input" type="number" min="1" max="20" step="1" required /></label>
+                  </div>
+                </section>
+                <section class="settings-card">
+                  <h4>Sensor link &amp; power timings</h4>
+                  <p class="settings-help">Controls how quickly the controller detects a quiet Tank Node or waits after a power cut before auto-starting.</p>
+                  <div class="settings-grid">
+                    <label class="settings-field">Running link timeout (sec, 20–600)<input id="cfg-linkTimeoutSec" class="settings-input" type="number" min="20" max="600" step="1" required /></label>
+                    <label class="settings-field">Sensor offline timeout (sec, 60–3600)<input id="cfg-nodeOfflineSec" class="settings-input" type="number" min="60" max="3600" step="1" required /></label>
+                    <label class="settings-field">Power-restore delay (sec, 30–600)<input id="cfg-restoreDelaySec" class="settings-input" type="number" min="30" max="600" step="1" required /></label>
+                  </div>
+                </section>
+                <section class="settings-card">
+                  <h4>Tank calibration, levels &amp; pump limits</h4>
+                  <p class="settings-help">Same settings as Serial <code>setup</code> / <code>set</code> and the mobile app. Distances are from sensor face to water surface.</p>
+                  <div class="settings-grid">
+                    <label class="settings-field">Tank name<input id="cfg-name" class="settings-input" type="text" maxlength="40" required /></label>
+                    <label class="settings-field">Capacity (litres, 100–100000)<input id="cfg-tankLitres" class="settings-input" type="number" min="100" max="100000" step="1" required /></label>
+                    <label class="settings-field">Full distance (cm, &ge; 25)<input id="cfg-fullCm" class="settings-input" type="number" min="25" max="780" step="0.1" required /></label>
+                    <label class="settings-field">Empty distance (cm, &le; 800)<input id="cfg-emptyCm" class="settings-input" type="number" min="45" max="800" step="0.1" required /></label>
+                    <label class="settings-field">Auto-start level (%, 5–80)<input id="cfg-startPct" class="settings-input" type="number" min="5" max="80" step="1" required /></label>
+                    <label class="settings-field">Auto-stop level (%, 50–100)<input id="cfg-stopPct" class="settings-input" type="number" min="50" max="100" step="1" required /></label>
+                    <label class="settings-field">Min rest between starts (sec, 30–1800)<input id="cfg-minOffSec" class="settings-input" type="number" min="30" max="1800" step="1" required /></label>
+                    <label class="settings-field">Max continuous run (min, 3–240)<input id="cfg-maxRunMin" class="settings-input" type="number" min="3" max="240" step="1" required /></label>
+                    <label class="settings-check"><input id="cfg-autoRefill" type="checkbox" />Auto refill when low</label>
+                  </div>
+                  <div class="settings-bar" style="margin-top:14px">
+                    <button id="save-settings-btn" class="button" type="submit">Save all settings</button>
+                    <button id="activate-setup-btn" class="logs-button" type="button" hidden>Complete initial setup (activate)</button>
+                    <span id="settings-notice" class="settings-notice" role="status"></span>
+                  </div>
+                </section>
+              </form>
+              <section class="settings-card">
+                <h4>Remote calibration, pairing &amp; maintenance</h4>
+                <p id="paired-node-info" class="settings-help">Checking paired Tank Node…</p>
+                <div class="action-grid">
+                  <button class="logs-button" type="button" data-admin-cmd="calib_full">Calibrate Full from live reading</button>
+                  <button class="logs-button" type="button" data-admin-cmd="calib_empty">Calibrate Empty from live reading</button>
+                  <button class="logs-button" type="button" data-admin-cmd="watch">Fast sensor watch (3 s · 10 min)</button>
+                  <button class="logs-button" type="button" data-admin-cmd="watch_off">Stop sensor watch</button>
+                  <button class="logs-button" type="button" data-admin-cmd="motor_on">Start pump</button>
+                  <button class="logs-button" type="button" data-admin-cmd="motor_off">Stop pump</button>
+                  <button class="logs-button" type="button" data-admin-cmd="reset_fault">Reset fault</button>
+                  <button class="logs-button" type="button" data-admin-cmd="update_firmware">Update firmware (OTA)</button>
+                  <button class="danger-button" type="button" data-admin-cmd="reboot">Reboot controller</button>
+                  <button class="danger-button" type="button" data-admin-cmd="factory_reset">Factory reset settings</button>
+                </div>
+                <div class="pair-row">
+                  <button class="logs-button" type="button" data-admin-cmd="pair">Open 3-min pairing window</button>
+                  <input id="pair-node-id" class="settings-input" type="number" min="1" max="16777215" placeholder="Tank Node ID" aria-label="Tank Node ID" />
+                  <button id="pair-id-btn" class="logs-button" type="button">Pair by ID</button>
+                  <button class="danger-button" type="button" data-admin-cmd="unpair">Unpair Tank Node</button>
+                </div>
+                <div id="cmd-notice" class="settings-notice" style="margin-top:8px" role="status"></div>
+              </section>
+            </div>
+          </div>
+          <div id="logs-footer" class="logs-footer">
             <span id="logs-count"></span>
             <button id="load-more-logs" class="load-more" type="button" hidden>Load older</button>
           </div>
@@ -508,7 +591,7 @@
             <td data-label="Fault">${fault}</td>
             <td data-label="Last seen">${escapeHtml(timeAgo(d.updatedAt))}</td>
             <td data-label="Actions"><div class="row-actions">
-              <button class="logs-button" type="button" data-open-logs="${escapeHtml(d.id)}">View logs</button>
+              <button class="logs-button" type="button" data-open-logs="${escapeHtml(d.id)}">Logs &amp; setup</button>
               <button class="danger-button" type="button" data-delete-controller="${escapeHtml(d.id)}">Delete controller</button>
             </div></td>
           </tr>`;
@@ -811,16 +894,24 @@
           motor_on: 'Motor ON request', motor_off: 'Motor OFF request',
           reset_fault: 'Reset fault', activate: 'Tank setup',
           factory_reset: 'Factory reset', update_firmware: 'Firmware update',
+          sync_config: 'Sync settings', calib_full: 'Calibrate Full (live)',
+          calib_empty: 'Calibrate Empty (live)', watch: 'Fast watch mode ON',
+          watch_off: 'Fast watch mode OFF', pair: 'Open pairing window',
+          pair_id: 'Pair Tank Node by ID', unpair: 'Unpair Tank Node',
+          reboot: 'Reboot controller',
         };
         return labels[code] || readableCode(code);
       }
       function updateLiveReading(data) {
-        const level = Number.isFinite(data.levelPct) ? `${Math.round(data.levelPct)}%` : 'No valid reading';
+        const dist = Number.isFinite(data.distanceCm) ? ` (${data.distanceCm} cm)` : '';
+        const level = Number.isFinite(data.levelPct) ? `${Math.round(data.levelPct)}%${dist}` : `No valid reading${dist}`;
         $('live-value').textContent = level;
         const isLive = data.online === true && data.nodeOnline === true && data.levelPct != null;
         const freshness = data.updatedAt ? `Controller update ${timeAgo(data.updatedAt)}` : 'No controller update received';
         const sensorStatus = data.nodeOnline === false ? ' · sensor not reporting' : '';
-        $('live-meta').innerHTML = `<span class="live-status${isLive ? '' : ' stale'}">${isLive ? '● Live from sensor' : '● Last known reading'}</span><br>${escapeHtml(freshness + sensorStatus)}`;
+        const fwPart = data.fw ? ` · fw v${data.fw}` : '';
+        const motorPart = data.motorOn ? ' · Pump ON' : '';
+        $('live-meta').innerHTML = `<span class="live-status${isLive ? '' : ' stale'}">${isLive ? '● Live from sensor' : '● Last known reading'}</span><br>${escapeHtml(freshness + sensorStatus + fwPart + motorPart)}`;
       }
       function stopLiveStream() {
         liveAbortController?.abort();
@@ -912,19 +1003,67 @@
           };
         }).sort((a, b) => b.sortKey - a.sortKey);
       }
+      function populateSettings(data) {
+        const c = data?.config || {};
+        const a = data?.adminConfig || {};
+        const info = data?.info || {};
+        const st = data?.state || {};
+        $('cfg-noRiseMin').value = a.noRiseMin ?? 5;
+        $('cfg-noRisePct').value = a.noRisePct ?? 3;
+        $('cfg-linkTimeoutSec').value = a.linkTimeoutSec ?? 60;
+        $('cfg-nodeOfflineSec').value = a.nodeOfflineSec ?? 60;
+        $('cfg-restoreDelaySec').value = a.restoreDelaySec ?? 60;
+        $('cfg-name').value = info.name ?? '';
+        $('cfg-tankLitres').value = info.tankLitres ?? 1000;
+        $('cfg-fullCm').value = c.fullCm ?? 25;
+        $('cfg-emptyCm').value = c.emptyCm ?? 150;
+        $('cfg-startPct').value = c.startPct ?? 30;
+        $('cfg-stopPct').value = c.stopPct ?? 95;
+        $('cfg-minOffSec').value = c.minOffSec ?? 180;
+        $('cfg-maxRunMin').value = c.maxRunMin ?? 30;
+        $('cfg-autoRefill').checked = c.autoRefill !== false;
+
+        const fw = st.fw || '';
+        const oldFw = fw && compareVersions(fw, '1.9.0') < 0;
+        $('settings-fw-note').hidden = !oldFw;
+        if (oldFw) {
+          $('settings-fw-note').textContent =
+            `Controller is currently on v${fw}. Tank levels & pump rules save immediately; dry-run timings, sensor timeouts, calibration, pairing, watch mode, and reboot apply once updated to v1.9.0+.`;
+        }
+        const nodeId = Number(a.nodeId) || 0;
+        $('paired-node-info').textContent = data?.adminConfig
+          ? (nodeId > 0 ? `Paired Tank Node ID: ${nodeId}` : 'Tank Node: Not paired')
+          : 'Paired Tank Node ID will appear here once the controller runs v1.9.0+.';
+        $('activate-setup-btn').hidden = st.setupDone !== false;
+        $('settings-notice').textContent = '';
+        $('cmd-notice').textContent = '';
+      }
       function renderLogs() {
         if (!selectedLogs) return;
-        const allRows = logRows(activeLogTab);
-        const visible = allRows.slice(0, logPageSize);
-        $('logs-content').innerHTML = visible.length
-          ? visible.map((row) => `<article class="log-entry"><time class="log-time">${escapeHtml(row.at)}</time><span class="log-kind">${escapeHtml(row.kind)}</span><pre class="log-detail">${escapeHtml(row.detail)}</pre></article>`).join('')
-          : '<div class="logs-empty">No records in this section.</div>';
-        $('logs-count').textContent = `${visible.length} of ${allRows.length} records`;
-        $('load-more-logs').hidden = visible.length >= allRows.length;
+        const isSettings = activeLogTab === 'settings';
+        const analyticsCard = document.querySelector('.analytics-card');
+        if (analyticsCard) analyticsCard.hidden = isSettings;
+        $('logs-content').hidden = isSettings;
+        $('logs-footer').hidden = isSettings;
+        $('settings-panel').hidden = !isSettings;
+
+        if (!isSettings) {
+          const allRows = logRows(activeLogTab);
+          const visible = allRows.slice(0, logPageSize);
+          $('logs-content').innerHTML = visible.length
+            ? visible.map((row) => `<article class="log-entry"><time class="log-time">${escapeHtml(row.at)}</time><span class="log-kind">${escapeHtml(row.kind)}</span><pre class="log-detail">${escapeHtml(row.detail)}</pre></article>`).join('')
+            : '<div class="logs-empty">No records in this section.</div>';
+          $('logs-count').textContent = `${visible.length} of ${allRows.length} records`;
+          $('load-more-logs').hidden = visible.length >= allRows.length;
+        }
         document.querySelectorAll('.logs-tab').forEach((tab) => {
           const active = tab.dataset.logTab === activeLogTab;
           tab.classList.toggle('active', active);
           tab.setAttribute('aria-selected', String(active));
+          if (tab.dataset.logTab === 'settings') {
+            tab.textContent = 'Settings & setup';
+            return;
+          }
           const rows = logRows(tab.dataset.logTab);
           const label = {
             events: 'Events',
@@ -935,10 +1074,10 @@
           tab.textContent = `${label} (${rows.length})`;
         });
       }
-      async function openLogs(deviceId) {
+      async function openLogs(deviceId, preserveTab = false) {
         selectedDeviceId = deviceId;
         selectedLogs = null;
-        activeLogTab = 'events';
+        if (!preserveTab) activeLogTab = 'events';
         logPageSize = 100;
         const device = devices.find((d) => d.id === deviceId);
         const ownerLine = device?.owner ? ` · Owner: ${ownerSummary(device.owner)}` : '';
@@ -956,8 +1095,9 @@
           if (!response.ok) throw new Error(data.error || 'Could not load this controller’s logs.');
           if (selectedDeviceId !== deviceId) return;
           selectedLogs = data;
+          populateSettings(data);
           renderWaterAnalytics(data.waterAnalytics);
-          $('logs-subtitle').textContent = `${deviceId}${ownerLine} · complete stored event, hourly level and command history`;
+          $('logs-subtitle').textContent = `${deviceId}${ownerLine} · complete stored history, dry-run & setup controls`;
           renderLogs();
         } catch (error) {
           $('logs-content').innerHTML = `<div class="logs-empty">${escapeHtml(error.message)}</div>`;
@@ -1042,6 +1182,109 @@
         }
         const deleteButton = event.target.closest('[data-delete-logs]');
         if (deleteButton) void deleteLogSection(deleteButton.dataset.deleteLogs);
+        const cmdButton = event.target.closest('[data-admin-cmd]');
+        if (cmdButton) void runAdminCommand(cmdButton.dataset.adminCmd);
+      });
+      async function saveAdminSettings(event) {
+        event.preventDefault();
+        if (!selectedDeviceId) return;
+        const btn = $('save-settings-btn');
+        btn.disabled = true;
+        setNotice('Saving settings…', false, $('settings-notice'));
+        try {
+          const payload = {
+            name: $('cfg-name').value.trim(),
+            tankLitres: Number($('cfg-tankLitres').value),
+            fullCm: Number($('cfg-fullCm').value),
+            emptyCm: Number($('cfg-emptyCm').value),
+            startPct: Number($('cfg-startPct').value),
+            stopPct: Number($('cfg-stopPct').value),
+            minOffSec: Number($('cfg-minOffSec').value),
+            maxRunMin: Number($('cfg-maxRunMin').value),
+            autoRefill: $('cfg-autoRefill').checked,
+            noRiseMin: Number($('cfg-noRiseMin').value),
+            noRisePct: Number($('cfg-noRisePct').value),
+            linkTimeoutSec: Number($('cfg-linkTimeoutSec').value),
+            nodeOfflineSec: Number($('cfg-nodeOfflineSec').value),
+            restoreDelaySec: Number($('cfg-restoreDelaySec').value),
+          };
+          const response = await apiFetch(`/api/devices/${encodeURIComponent(selectedDeviceId)}/settings`, {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || 'Could not save settings.');
+          if (selectedLogs) {
+            selectedLogs.config = data.config;
+            selectedLogs.adminConfig = data.adminConfig;
+            if (data.infoPatch) selectedLogs.info = { ...(selectedLogs.info || {}), ...data.infoPatch };
+          }
+          setNotice(
+            data.supportsLiveAdminSync
+              ? 'Saved and synced to controller.'
+              : 'Saved to Firebase. Dry-run/sensor timings apply after updating controller to v1.9.0+.',
+            false,
+            $('settings-notice'),
+          );
+          void loadDevices();
+        } catch (error) {
+          setNotice(error.message || 'Could not save settings.', true, $('settings-notice'));
+        } finally {
+          btn.disabled = false;
+        }
+      }
+      async function runAdminCommand(cmd, extra = {}) {
+        if (!selectedDeviceId) return;
+        if (cmd === 'reboot' && !window.confirm(`Restart controller ${selectedDeviceId} now?`)) return;
+        if (cmd === 'factory_reset' && !window.confirm(`Reset tank setup & settings on ${selectedDeviceId} to factory defaults? (Wi-Fi and Firebase login are kept.)`)) return;
+        if (cmd === 'unpair' && !window.confirm(`Unpair the Tank Node from ${selectedDeviceId}? The pump will not run automatically until paired again.`)) return;
+        setNotice(`Sending ${commandLabel(cmd)}…`, false, $('cmd-notice'));
+        try {
+          const response = await apiFetch(`/api/devices/${encodeURIComponent(selectedDeviceId)}/command`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ cmd, ...extra }),
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || 'Command failed.');
+          if (data.status === 'done') {
+            setNotice(`${commandLabel(cmd)}: done.`, false, $('cmd-notice'));
+            setTimeout(() => {
+              if (selectedDeviceId) void openLogs(selectedDeviceId, true);
+              void loadDevices();
+            }, 900);
+          } else if (data.status === 'rejected') {
+            setNotice(`${commandLabel(cmd)} rejected: ${readableCode(data.reason || 'rejected')}.`, true, $('cmd-notice'));
+          } else {
+            setNotice(`${commandLabel(cmd)}: controller did not answer (offline or older firmware).`, true, $('cmd-notice'));
+          }
+        } catch (error) {
+          setNotice(error.message || 'Command failed.', true, $('cmd-notice'));
+        }
+      }
+      $('settings-form').addEventListener('submit', (event) => void saveAdminSettings(event));
+      $('pair-id-btn').addEventListener('click', () => {
+        const nodeId = Number($('pair-node-id').value);
+        if (!Number.isInteger(nodeId) || nodeId <= 0) {
+          setNotice('Enter a valid Tank Node ID first.', true, $('cmd-notice'));
+          return;
+        }
+        void runAdminCommand('pair_id', { nodeId });
+      });
+      $('activate-setup-btn').addEventListener('click', () => {
+        const maxRunMin = Number($('cfg-maxRunMin').value) || 30;
+        const fillMin = Math.max(2, Math.min(160, Math.round(maxRunMin / 1.5)));
+        void runAdminCommand('activate', {
+          settings: {
+            fullCm: Number($('cfg-fullCm').value),
+            emptyCm: Number($('cfg-emptyCm').value),
+            fillMin,
+            startPct: Number($('cfg-startPct').value),
+            stopPct: Number($('cfg-stopPct').value),
+            autoRefill: $('cfg-autoRefill').checked,
+          },
+        });
       });
       $('load-more-logs').addEventListener('click', () => { logPageSize += 100; renderLogs(); });
       $('export-logs').addEventListener('click', () => {
