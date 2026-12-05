@@ -5,7 +5,7 @@ import { applicationDefault, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getDatabase } from 'firebase-admin/database';
 import { GoogleAuth } from 'google-auth-library';
-import { waterAnalytics } from './dashboard-utils.mjs';
+import { summarizeAuthUsers, waterAnalytics } from './dashboard-utils.mjs';
 
 const appEnv = process.env.APP_ENV === 'production' ? 'prod' : 'dev';
 const firebaseConfigPath = fileURLToPath(
@@ -153,7 +153,7 @@ async function syncFleetStateSubscriptions() {
       stateRef.on('value', onValue, onError);
       fleetStateSubscriptions.set(id, { ref: stateRef, onValue });
     }
-    for (const [id, subscription] of fleetStateSubscriptions) {
+    for (const id of fleetStateSubscriptions.keys()) {
       if (current.has(id)) continue;
       removeFleetStateSubscription(id);
     }
@@ -213,10 +213,12 @@ async function loadDevices() {
           issues.push({ type: 'pump_slow', title: 'Pump filling slower than usual', detail: `Recent fills were ${Number(event.slowerPct) || 0}% slower than normal.`, at: event.at, recent: true });
         }
       }
+      const ownerUid = typeof info.ownerUid === 'string' && info.ownerUid ? info.ownerUid : null;
       return {
         id,
         name: typeof info.name === 'string' && info.name ? info.name : 'Unclaimed controller',
-        claimed: typeof info.ownerUid === 'string' && info.ownerUid.length > 0,
+        claimed: ownerUid !== null,
+        ownerUid,
         tankLitres: Number.isFinite(info.tankLitres) ? info.tankLitres : null,
         firmware: state.fw || info.fw || 'Unknown',
         online,
@@ -232,6 +234,17 @@ async function loadDevices() {
     result.push(...batch);
   }
   return result;
+}
+
+async function listHumanAuthUsers() {
+  const records = [];
+  let pageToken;
+  do {
+    const page = await auth.listUsers(1000, pageToken);
+    records.push(...page.users);
+    pageToken = page.pageToken;
+  } while (pageToken);
+  return records;
 }
 
 function validDeviceId(id) {
@@ -408,11 +421,29 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'GET' && url.pathname === '/api/devices') {
       if (!(await requireAdmin(req, res))) return;
-      const [devices, release] = await Promise.all([
+      const [rawDevices, rawUsers, release] = await Promise.all([
         loadDevices(),
+        listHumanAuthUsers(),
         db.ref('firmware/controller').get(),
       ]);
-      json(res, 200, { devices, release: release.val() ?? null, serverTime: Date.now() });
+      const users = summarizeAuthUsers(rawUsers, rawDevices);
+      const userByUid = new Map(users.map((user) => [user.uid, user]));
+      const devices = rawDevices.map(({ ownerUid, ...device }) => {
+        const owner = ownerUid ? userByUid.get(ownerUid) : null;
+        return {
+          ...device,
+          owner: ownerUid
+            ? {
+                uid: ownerUid,
+                displayName: owner?.displayName ?? null,
+                email: owner?.email ?? null,
+                providers: owner?.providers ?? [],
+                lastSignInAt: owner?.lastSignInAt ?? null,
+              }
+            : null,
+        };
+      });
+      json(res, 200, { devices, users, release: release.val() ?? null, serverTime: Date.now() });
       return;
     }
     if (req.method === 'GET' && url.pathname === '/favicon.ico') {

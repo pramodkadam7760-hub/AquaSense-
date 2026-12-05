@@ -111,6 +111,19 @@
       .notice.error { color: var(--red); }
       .footnote { color: var(--muted); font-size: 12px; margin-top: 13px; }
       .logs-button { padding: 7px 10px; color: #274db0; border: 1px solid #dbe4ff; border-radius: 9px; background: #f4f6ff; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+      .view-tabs { display: inline-flex; gap: 6px; padding: 4px; margin: 0 0 20px; border: 1px solid var(--line); border-radius: 12px; background: white; }
+      .view-tab { padding: 8px 14px; border: 0; border-radius: 9px; color: #59677e; background: transparent; font-size: 13px; font-weight: 700; cursor: pointer; }
+      .view-tab.active { color: #274db0; background: var(--blue-soft); }
+      .user-cell { display: flex; align-items: center; gap: 11px; }
+      .user-avatar { flex: 0 0 auto; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: #274db0; background: var(--blue-soft); font-size: 13px; font-weight: 800; }
+      .provider-list { display: flex; flex-wrap: wrap; gap: 6px; }
+      .pill.google { color: #1953b8; background: #eaf1ff; }
+      .pill.provider { color: #52627a; background: #f0f3f7; }
+      .pill.admin { color: #6b3fa0; background: #f3ecff; }
+      .pill.disabled { color: var(--red); background: var(--red-soft); }
+      .device-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+      .device-chip { padding: 5px 9px; border: 1px solid #dbe4ff; border-radius: 9px; color: #274db0; background: #f4f6ff; font-size: 12px; font-weight: 700; cursor: pointer; }
+      .device-chip:hover { background: #e8eeff; }
       .logs-overlay { position: fixed; z-index: 5; inset: 0; display: grid; place-items: center; padding: 20px; background: #101a2db8; }
       .logs-card { display: flex; flex-direction: column; width: min(1080px, 100%); max-height: min(900px, 92vh); min-height: min(520px, 90vh); overflow: hidden; border: 1px solid var(--line); border-radius: 18px; background: white; box-shadow: 0 24px 80px #0004; }
       .logs-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 22px 14px; border-bottom: 1px solid var(--line); }
@@ -195,39 +208,70 @@
 
       <section id="dashboard" hidden>
         <h1>Controller fleet</h1>
-        <p class="subtitle">Live health, active faults and firmware status across your controllers.</p>
-        <section class="issue-section" aria-labelledby="issues-title">
-          <div class="section-heading">
-            <div><h2 id="issues-title">Issues to check</h2><p>Controller, sensor, battery, and recent health alerts.</p></div>
-            <span id="issue-count" class="issue-count"></span>
+        <p class="subtitle">Live health, active faults, firmware status and signed-in customer accounts.</p>
+        <div class="view-tabs" role="tablist" aria-label="Dashboard sections">
+          <button id="tab-fleet" class="view-tab active" data-main-tab="fleet" role="tab" aria-selected="true" type="button">Controllers</button>
+          <button id="tab-users" class="view-tab" data-main-tab="users" role="tab" aria-selected="false" type="button">Signed-in users</button>
+        </div>
+        <div id="fleet-view">
+          <section class="issue-section" aria-labelledby="issues-title">
+            <div class="section-heading">
+              <div><h2 id="issues-title">Issues to check</h2><p>Controller, sensor, battery, and recent health alerts.</p></div>
+              <span id="issue-count" class="issue-count"></span>
+            </div>
+            <div id="issues-list" class="issue-list"></div>
+          </section>
+          <div id="release" class="release" hidden></div>
+          <div class="metrics">
+            <article class="metric"><div class="metric-label">Total controllers</div><div id="total-count" class="metric-value">—</div></article>
+            <article class="metric"><div class="metric-label">Online</div><div id="online-count" class="metric-value">—</div></article>
+            <article class="metric"><div class="metric-label">Active faults</div><div id="fault-count" class="metric-value">—</div></article>
+            <article class="metric"><div class="metric-label">Updates needed</div><div id="update-count" class="metric-value">—</div></article>
           </div>
-          <div id="issues-list" class="issue-list"></div>
-        </section>
-        <div id="release" class="release" hidden></div>
-        <div class="metrics">
-          <article class="metric"><div class="metric-label">Total controllers</div><div id="total-count" class="metric-value">—</div></article>
-          <article class="metric"><div class="metric-label">Online</div><div id="online-count" class="metric-value">—</div></article>
-          <article class="metric"><div class="metric-label">Active faults</div><div id="fault-count" class="metric-value">—</div></article>
-          <article class="metric"><div class="metric-label">Updates needed</div><div id="update-count" class="metric-value">—</div></article>
-        </div>
-        <div class="toolbar">
-          <div class="filters" role="group" aria-label="Filter controllers">
-            <button class="filter active" data-filter="all" type="button">All</button>
-            <button class="filter" data-filter="offline" type="button">Offline</button>
-            <button class="filter" data-filter="fault" type="button">Faults</button>
-            <button class="filter" data-filter="update" type="button">Update needed</button>
+          <div class="toolbar">
+            <div class="filters" role="group" aria-label="Filter controllers">
+              <button class="filter active" data-filter="all" type="button">All</button>
+              <button class="filter" data-filter="offline" type="button">Offline</button>
+              <button class="filter" data-filter="fault" type="button">Faults</button>
+              <button class="filter" data-filter="update" type="button">Update needed</button>
+            </div>
+            <input id="search" class="search" type="search" placeholder="Search tank, ID, name or email" aria-label="Search controllers" />
           </div>
-          <input id="search" class="search" type="search" placeholder="Search name or controller ID" aria-label="Search controllers" />
+          <div id="notice" class="notice" role="status">Connecting…</div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Controller</th><th>Connection</th><th>Level</th><th>Firmware</th><th>Fault</th><th>Last seen</th><th></th></tr></thead>
+              <tbody id="rows"></tbody>
+            </table>
+            <div id="empty" class="empty" hidden>No controllers match this filter.</div>
+          </div>
+          <p class="footnote">Online/offline updates live when controller status changes. Offline means no status update for 60 seconds; other fleet details refresh every 30 seconds.</p>
         </div>
-        <div id="notice" class="notice" role="status">Connecting…</div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Controller</th><th>Connection</th><th>Level</th><th>Firmware</th><th>Fault</th><th>Last seen</th><th></th></tr></thead>
-            <tbody id="rows"></tbody>
-          </table>
-          <div id="empty" class="empty" hidden>No controllers match this filter.</div>
+        <div id="users-view" hidden>
+          <div class="metrics">
+            <article class="metric"><div class="metric-label">Signed-in users</div><div id="users-total" class="metric-value">—</div></article>
+            <article class="metric"><div class="metric-label">Google sign-ins</div><div id="users-google" class="metric-value">—</div></article>
+            <article class="metric"><div class="metric-label">With claimed tanks</div><div id="users-owners" class="metric-value">—</div></article>
+            <article class="metric"><div class="metric-label">Active last 24 h</div><div id="users-recent" class="metric-value">—</div></article>
+          </div>
+          <div class="toolbar">
+            <div class="filters" role="group" aria-label="Filter users">
+              <button class="filter user-filter active" data-user-filter="all" type="button">All</button>
+              <button class="filter user-filter" data-user-filter="google" type="button">Google</button>
+              <button class="filter user-filter" data-user-filter="password" type="button">Email</button>
+              <button class="filter user-filter" data-user-filter="owners" type="button">With tanks</button>
+            </div>
+            <input id="user-search" class="search" type="search" placeholder="Search name, email, UID or controller" aria-label="Search users" />
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>User</th><th>Sign-in method</th><th>Controllers</th><th>Last sign-in</th><th>Joined</th></tr></thead>
+              <tbody id="user-rows"></tbody>
+            </table>
+            <div id="users-empty" class="empty" hidden>No users match this filter.</div>
+          </div>
+          <p class="footnote">Shows customer accounts from Firebase Authentication (controller service logins are excluded). Refreshes every 30 seconds.</p>
         </div>
-        <p class="footnote">Online/offline updates live when controller status changes. Offline means no status update for 60 seconds; other fleet details refresh every 30 seconds.</p>
       </section>
       <section id="logs-panel" class="logs-overlay" role="dialog" aria-modal="true" aria-labelledby="logs-title" hidden>
         <div class="logs-card">
@@ -279,8 +323,11 @@
       const $ = (id) => document.getElementById(id);
       let idToken = null;
       let devices = [];
+      let users = [];
       let latestVersion = null;
+      let activeMainTab = 'fleet';
       let activeFilter = 'all';
+      let activeUserFilter = 'all';
       let apiKey = '';
       let refreshTimer = null;
       let statusAbortController = null;
@@ -322,7 +369,81 @@
         if (hours < 24) return `${hours} hr ago`;
         return new Date(value).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
       }
+      function providerLabel(id) {
+        if (id === 'google.com') return 'Google';
+        if (id === 'password') return 'Email';
+        if (id === 'apple.com') return 'Apple';
+        return id;
+      }
+      function formatDateTime(value) {
+        if (!value) return '—';
+        return new Date(value).toLocaleString([], {
+          year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+        });
+      }
+      function userInitials(user) {
+        const source = (user.displayName || user.email || '?').trim();
+        const parts = source.split(/\s+/).filter(Boolean);
+        if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+        return source.slice(0, 2).toUpperCase();
+      }
+      function ownerSummary(owner) {
+        if (!owner) return 'unclaimed';
+        const label = owner.displayName && owner.email
+          ? `${owner.displayName} (${owner.email})`
+          : owner.email || owner.displayName || owner.uid;
+        const providers = (owner.providers || []).map(providerLabel).join(', ');
+        return providers ? `${label} · ${providers}` : label;
+      }
+      function renderUsers() {
+        const now = Date.now();
+        const query = $('user-search').value.trim().toLowerCase();
+        const googleCount = users.filter((u) => (u.providers || []).includes('google.com')).length;
+        const ownerCount = users.filter((u) => (u.devices || []).length > 0).length;
+        const recentCount = users.filter((u) => u.lastSignInAt && now - u.lastSignInAt <= 86400000).length;
+        $('users-total').textContent = users.length;
+        $('users-google').textContent = googleCount;
+        $('users-owners').textContent = ownerCount;
+        $('users-recent').textContent = recentCount;
+        $('tab-fleet').textContent = `Controllers (${devices.length})`;
+        $('tab-users').textContent = `Signed-in users (${users.length})`;
+
+        const shown = users.filter((u) => {
+          const providers = u.providers || [];
+          if (activeUserFilter === 'google' && !providers.includes('google.com')) return false;
+          if (activeUserFilter === 'password' && !providers.includes('password')) return false;
+          if (activeUserFilter === 'owners' && !(u.devices || []).length) return false;
+          if (!query) return true;
+          const devText = (u.devices || []).map((d) => `${d.id} ${d.name}`).join(' ');
+          return `${u.displayName || ''} ${u.email || ''} ${u.uid} ${devText}`.toLowerCase().includes(query);
+        });
+        $('user-rows').innerHTML = shown.map((u) => {
+          const name = u.displayName || u.email || 'Unnamed user';
+          const providers = (u.providers || []).map((p) =>
+            `<span class="pill ${p === 'google.com' ? 'google' : 'provider'}">${escapeHtml(providerLabel(p))}</span>`,
+          ).join('');
+          const badges = [
+            providers || '<span class="pill provider">Unknown</span>',
+            u.isAdmin ? '<span class="pill admin">Admin</span>' : '',
+            u.disabled ? '<span class="pill disabled">Disabled</span>' : '',
+          ].filter(Boolean).join('');
+          const owned = (u.devices || []).length
+            ? `<div class="device-chips">${u.devices.map((d) =>
+                `<button class="device-chip" type="button" data-open-logs="${escapeHtml(d.id)}">${escapeHtml(d.name)} · ${escapeHtml(d.id)}</button>`,
+              ).join('')}</div>`
+            : '<span class="secondary">No tanks claimed</span>';
+          return `<tr>
+            <td data-label="User"><div class="user-cell"><span class="user-avatar" aria-hidden="true">${escapeHtml(userInitials(u))}</span><div><span class="device-name">${escapeHtml(name)}</span><span class="device-id">${escapeHtml(u.email || 'No email')}${u.emailVerified ? ' · verified' : ''}</span><span class="device-id">${escapeHtml(u.uid)}</span></div></div></td>
+            <td data-label="Sign-in method"><div class="provider-list">${badges}</div>${u.googleUid ? `<span class="secondary">Google ID: ${escapeHtml(u.googleUid)}</span>` : ''}</td>
+            <td data-label="Controllers">${owned}</td>
+            <td data-label="Last sign-in"><span>${escapeHtml(timeAgo(u.lastSignInAt))}</span><span class="secondary">${escapeHtml(formatDateTime(u.lastSignInAt))}</span></td>
+            <td data-label="Joined">${escapeHtml(formatDateTime(u.createdAt))}</td>
+          </tr>`;
+        }).join('');
+        $('users-empty').hidden = shown.length > 0;
+      }
       function render() {
+        $('tab-fleet').textContent = `Controllers (${devices.length})`;
         const query = $('search').value.trim().toLowerCase();
         const online = devices.filter((d) => d.online).length;
         const faults = devices.filter((d) => d.fault).length;
@@ -335,7 +456,7 @@
           if (activeFilter === 'offline' && d.online) return false;
           if (activeFilter === 'fault' && !d.fault) return false;
           if (activeFilter === 'update' && !needsUpdate(d)) return false;
-          return !query || `${d.id} ${d.name}`.toLowerCase().includes(query);
+          return !query || `${d.id} ${d.name} ${d.owner?.displayName || ''} ${d.owner?.email || ''}`.toLowerCase().includes(query);
         }).sort((a, b) => {
           const severity = (d) => (!d.online ? 0 : d.fault ? 1 : needsUpdate(d) ? 2 : 3);
           return severity(a) - severity(b) || a.name.localeCompare(b.name);
@@ -353,7 +474,7 @@
             ? `<span class="pill fault">${escapeHtml(faultTitle)}</span>`
             : '<span class="pill no-fault">No active fault</span>';
           return `<tr>
-            <td data-label="Controller"><span class="device-name">${escapeHtml(d.name)}</span><span class="device-id">${escapeHtml(d.id)}${d.claimed ? '' : ' · unclaimed'}</span></td>
+            <td data-label="Controller"><span class="device-name">${escapeHtml(d.name)}</span><span class="device-id">${escapeHtml(d.id)} · ${escapeHtml(ownerSummary(d.owner))}</span></td>
             <td data-label="Connection">${status}${d.motorOn ? '<span class="secondary">Motor running</span>' : ''}</td>
             <td data-label="Level"><div class="level-reading"><strong>${d.levelPct == null ? '—' : `${escapeHtml(d.levelPct)}%`}</strong><span class="secondary">${d.online && d.nodeOnline ? 'Current' : 'Last reported'}</span></div></td>
             <td data-label="Firmware"><span class="firmware">${firmware}</span><span class="secondary">${update}</span></td>
@@ -397,8 +518,10 @@
           if (response.status === 403) throw new Error(data.error || 'This account does not have admin access.');
           if (!response.ok) throw new Error(data.error || 'Could not load controller data.');
           devices = Array.isArray(data.devices) ? data.devices : [];
+          users = Array.isArray(data.users) ? data.users : [];
           latestVersion = data.release?.version || null;
           render();
+          renderUsers();
           setNotice(`Updated ${new Date(data.serverTime || Date.now()).toLocaleTimeString()}`);
         } catch (error) {
           setNotice(error.message || 'Could not load controller data.', true);
@@ -728,8 +851,9 @@
         activeLogTab = 'events';
         logPageSize = 100;
         const device = devices.find((d) => d.id === deviceId);
+        const ownerLine = device?.owner ? ` · Owner: ${ownerSummary(device.owner)}` : '';
         $('logs-title').textContent = device?.name || 'Controller logs';
-        $('logs-subtitle').textContent = `${deviceId} · loading complete stored history…`;
+        $('logs-subtitle').textContent = `${deviceId}${ownerLine} · loading complete stored history…`;
         if (device) updateLiveReading(device);
         $('logs-content').innerHTML = '<div class="logs-empty">Loading logs…</div>';
         $('logs-panel').hidden = false;
@@ -744,7 +868,7 @@
           if (selectedDeviceId !== deviceId) return;
           selectedLogs = data;
           renderWaterAnalytics(data.waterAnalytics);
-          $('logs-subtitle').textContent = `${deviceId} · complete stored event, hourly level and command history`;
+          $('logs-subtitle').textContent = `${deviceId}${ownerLine} · complete stored event, hourly level and command history`;
           renderLogs();
         } catch (error) {
           $('logs-content').innerHTML = `<div class="logs-empty">${escapeHtml(error.message)}</div>`;
@@ -767,8 +891,12 @@
           const data = await response.json();
           if (!response.ok) throw new Error(data.error || 'Could not delete this controller.');
           devices = devices.filter((device) => device.id !== deviceId);
+          for (const user of users) {
+            user.devices = (user.devices || []).filter((device) => device.id !== deviceId);
+          }
           if (selectedDeviceId === deviceId) closeLogs();
           render();
+          renderUsers();
           setNotice(`Controller ${deviceId} permanently removed. Human customer account was not deleted.`);
         } catch (error) {
           setNotice(error.message || 'Could not delete this controller.', true);
@@ -795,6 +923,10 @@
           $('logs-content').innerHTML = `<div class="logs-empty">${escapeHtml(error.message)}</div>`;
         }
       }
+      $('user-rows').addEventListener('click', (event) => {
+        const button = event.target.closest('[data-open-logs]');
+        if (button) void openLogs(button.dataset.openLogs);
+      });
       $('rows').addEventListener('click', (event) => {
         const button = event.target.closest('[data-open-logs]');
         if (button) void openLogs(button.dataset.openLogs);
@@ -871,6 +1003,7 @@
       $('sign-out').addEventListener('click', () => {
         idToken = null;
         devices = [];
+        users = [];
         clearInterval(refreshTimer);
         statusAbortController?.abort();
         statusAbortController = null;
@@ -881,11 +1014,27 @@
         $('password').value = '';
         setNotice('', false, $('login-notice'));
       });
+      document.querySelectorAll('[data-main-tab]').forEach((button) => button.addEventListener('click', () => {
+        activeMainTab = button.dataset.mainTab;
+        document.querySelectorAll('[data-main-tab]').forEach((tab) => {
+          const active = tab.dataset.mainTab === activeMainTab;
+          tab.classList.toggle('active', active);
+          tab.setAttribute('aria-selected', String(active));
+        });
+        $('fleet-view').hidden = activeMainTab !== 'fleet';
+        $('users-view').hidden = activeMainTab !== 'users';
+      }));
       $('search').addEventListener('input', render);
-      document.querySelectorAll('.filter').forEach((button) => button.addEventListener('click', () => {
+      $('user-search').addEventListener('input', renderUsers);
+      document.querySelectorAll('.filter:not(.user-filter)').forEach((button) => button.addEventListener('click', () => {
         activeFilter = button.dataset.filter;
-        document.querySelectorAll('.filter').forEach((b) => b.classList.toggle('active', b === button));
+        document.querySelectorAll('.filter:not(.user-filter)').forEach((b) => b.classList.toggle('active', b === button));
         render();
+      }));
+      document.querySelectorAll('.user-filter').forEach((button) => button.addEventListener('click', () => {
+        activeUserFilter = button.dataset.userFilter;
+        document.querySelectorAll('.user-filter').forEach((b) => b.classList.toggle('active', b === button));
+        renderUsers();
       }));
       fetch('/api/config').then((r) => r.json()).then((config) => {
         apiKey = config.apiKey;

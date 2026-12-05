@@ -55,3 +55,51 @@ export function waterAnalytics(rawEvents, tankLitres, now) {
     daily,
   };
 }
+
+function parseAuthTime(value) {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** Build dashboard summaries for signed-in human accounts (excluding `device_*` controller logins). */
+export function summarizeAuthUsers(rawUsers, devices = []) {
+  const ownedByUid = new Map();
+  for (const device of devices) {
+    if (!device?.ownerUid) continue;
+    let list = ownedByUid.get(device.ownerUid);
+    if (!list) {
+      list = [];
+      ownedByUid.set(device.ownerUid, list);
+    }
+    list.push({ id: device.id, name: device.name, online: device.online === true });
+  }
+
+  const users = [];
+  for (const user of rawUsers ?? []) {
+    if (!user?.uid || user.uid.startsWith('device_')) continue;
+    const providerData = Array.isArray(user.providerData) ? user.providerData : [];
+    const googleInfo = providerData.find((item) => item?.providerId === 'google.com') ?? null;
+    const providers = [...new Set(providerData.map((item) => item?.providerId).filter(Boolean))];
+    users.push({
+      uid: user.uid,
+      displayName: user.displayName || googleInfo?.displayName || null,
+      email: user.email || googleInfo?.email || null,
+      providers,
+      googleUid: googleInfo?.uid || null,
+      emailVerified: user.emailVerified === true,
+      createdAt: parseAuthTime(user.metadata?.creationTime),
+      lastSignInAt: parseAuthTime(user.metadata?.lastSignInTime),
+      disabled: user.disabled === true,
+      isAdmin: user.customClaims?.admin === true,
+      devices: ownedByUid.get(user.uid) ?? [],
+    });
+  }
+
+  return users.sort(
+    (a, b) =>
+      (b.lastSignInAt ?? 0) - (a.lastSignInAt ?? 0) ||
+      (b.createdAt ?? 0) - (a.createdAt ?? 0) ||
+      String(a.email || a.uid).localeCompare(String(b.email || b.uid)),
+  );
+}

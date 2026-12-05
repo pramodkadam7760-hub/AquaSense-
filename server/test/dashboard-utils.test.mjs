@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { waterAnalytics } from '../dashboard-utils.mjs';
+import { summarizeAuthUsers, waterAnalytics } from '../dashboard-utils.mjs';
 
 const NOW = Date.UTC(2026, 11, 4, 12, 0);
 
@@ -50,4 +50,50 @@ test('ignores incomplete pump runs and negative level changes for volume estimat
   }, 1000, NOW);
   assert.equal(result.estimatedLitres, 0);
   assert.equal(result.fills, 1);
+});
+
+test('summarizes human auth users, excludes device logins, and links owned controllers', () => {
+  const rawUsers = [
+    {
+      uid: 'device_AQS-0A1B2C',
+      email: 'aqs-0a1b2c@devices.aquasense.invalid',
+      providerData: [{ providerId: 'password' }],
+      metadata: { creationTime: '2026-12-01T00:00:00Z', lastSignInTime: '2026-12-05T00:00:00Z' },
+    },
+    {
+      uid: 'u1',
+      displayName: null,
+      email: null,
+      emailVerified: true,
+      providerData: [
+        { providerId: 'google.com', uid: 'g-123', displayName: 'Asha Rao', email: 'asha@gmail.com' },
+      ],
+      metadata: { creationTime: '2026-12-02T10:00:00Z', lastSignInTime: '2026-12-05T06:00:00Z' },
+      customClaims: { admin: false },
+    },
+    {
+      uid: 'u2',
+      displayName: 'Admin User',
+      email: 'admin@quantumclk.tech',
+      emailVerified: true,
+      providerData: [{ providerId: 'password' }],
+      metadata: { creationTime: '2026-12-01T10:00:00Z', lastSignInTime: '2026-12-04T06:00:00Z' },
+      customClaims: { admin: true },
+    },
+  ];
+  const devices = [
+    { id: 'AQS-0A1B2C', name: 'Roof Tank', online: true, ownerUid: 'u1' },
+  ];
+
+  const users = summarizeAuthUsers(rawUsers, devices);
+  assert.equal(users.length, 2);
+  assert.equal(users[0].uid, 'u1');
+  assert.equal(users[0].displayName, 'Asha Rao');
+  assert.equal(users[0].email, 'asha@gmail.com');
+  assert.equal(users[0].googleUid, 'g-123');
+  assert.deepEqual(users[0].providers, ['google.com']);
+  assert.deepEqual(users[0].devices, [{ id: 'AQS-0A1B2C', name: 'Roof Tank', online: true }]);
+  assert.equal(users[1].uid, 'u2');
+  assert.equal(users[1].isAdmin, true);
+  assert.deepEqual(users[1].devices, []);
 });

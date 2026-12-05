@@ -48,7 +48,9 @@ account and never put it in app code or commit it.
 The browser dashboard is a separate process from the push worker. It lists every controller, marks a
 controller offline after 60 seconds without a state update, shows its current firmware and active
 fault, and compares firmware against `/firmware/controller`. It refreshes every 30 seconds and reads
-each controller's `info`, `state`, and latest 20 events for the fleet view (not full history). An admin can open a controller
+each controller's `info`, `state`, and latest 20 events for the fleet view (not full history), and also
+lists signed-in human Firebase Auth accounts (name, email, sign-in provider such as Google/Email,
+last sign-in time, and claimed controllers, excluding `device_*` controller logins). An admin can open a controller
 to inspect its complete stored events, hourly tank-level history, and retained command records, or
 download those records as JSON. The current tank level is shown separately and streams directly from
 the controller's latest Firebase state; the levels tab is explicitly labeled as hourly history, so
