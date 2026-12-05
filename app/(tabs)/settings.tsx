@@ -403,7 +403,7 @@ export default function SettingsScreen() {
             onPress={() => setConfirm('advanced')}
           />
         )}
-        {deviceId && isOwner && !USE_MOCK && (
+        {deviceId && role !== 'view' && !USE_MOCK && (
           <Row
             tint={tint}
             icon="wifi"
