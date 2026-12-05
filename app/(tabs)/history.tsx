@@ -12,7 +12,7 @@ import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { DateBubbles } from '@/components/DateBubbles';
 import { EventRow, FillRow } from '@/components/EventRow';
 import { LevelChart } from '@/components/LevelChart';
-import { HeaderButton, Screen, TabHeader } from '@/components/Screen';
+import { Screen, TabHeader } from '@/components/Screen';
 import { GlassCard } from '@/components/liquid/GlassCard';
 import { IconTile, Muted, Pill, Segmented } from '@/components/ui';
 import { useDeviceConfig } from '@/hooks/useDeviceConfig';
@@ -108,23 +108,7 @@ export default function HistoryScreen() {
   const low = level != null && levelBand(level, startPct, stopPct) === 'low';
 
   return (
-    <Screen
-      water
-      header={
-        <TabHeader
-          title={t('history.title')}
-          right={
-            deviceId && events.length > 0 ? (
-              <HeaderButton
-                icon="trash-can-outline"
-                label={t('history.clear')}
-                onPress={() => !clearing && setConfirmClear(true)}
-              />
-            ) : undefined
-          }
-        />
-      }
-    >
+    <Screen water header={<TabHeader title={t('history.title')} />}>
       <GlassCard frost radius={30} style={styles.levelCard} enter={0}>
         <View
           style={styles.flex}
@@ -233,6 +217,29 @@ export default function HistoryScreen() {
         ]}
       />
 
+      {deviceId && events.length > 0 && (
+        <View style={styles.clearRow}>
+          <Pressable
+            onPress={() => !clearing && setConfirmClear(true)}
+            disabled={clearing}
+            accessibilityRole="button"
+            accessibilityLabel={t('history.clear')}
+            style={({ pressed }) => [
+              styles.clearBtn,
+              {
+                backgroundColor: colors.dangerSoft,
+                opacity: clearing ? 0.5 : pressed ? 0.75 : 1,
+              },
+            ]}
+          >
+            <MaterialCommunityIcons name="trash-can-outline" size={18} color={colors.danger} />
+            <Text style={[typography.bodyStrong, { color: colors.danger }]}>
+              {t('history.clear')}
+            </Text>
+          </Pressable>
+        </View>
+      )}
+
       {groups.length === 0 ? (
         <GlassCard style={styles.emptyCard}>
           <Muted>{filter === 'alerts' ? t('history.noAlerts') : t('history.emptyDay')}</Muted>
@@ -282,6 +289,15 @@ const styles = StyleSheet.create({
   },
   usage: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 },
   pressed: { opacity: 0.7 },
+  clearRow: { flexDirection: 'row', justifyContent: 'flex-end' },
+  clearBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 48,
+    paddingHorizontal: 16,
+    borderRadius: 24,
+  },
   emptyCard: { alignItems: 'center', paddingVertical: 24 },
   list: { paddingVertical: 4 },
 });
