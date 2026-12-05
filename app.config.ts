@@ -38,6 +38,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     ...config,
     name: production ? 'AquaSense' : 'AquaSense Dev',
     scheme: production ? 'aquasense' : 'aquasense-dev',
+    // Keep Dev/test OTA compatible with the installed test APK (no native changes since it was built).
+    ...(production ? {} : { runtimeVersion: '85ee356e9978f927e0f7e8a98a335cee8911b512' }),
     extra: { ...config.extra, googleWebClientId: googleWebClientId(androidFile) },
     slug: config.slug ?? 'aquasense',
     ios: {
