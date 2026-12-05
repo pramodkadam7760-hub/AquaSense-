@@ -25,6 +25,7 @@ import { parseJoinInviteInput } from '@/lib/joinLink';
 import { USE_MOCK, errorCode } from '@/services';
 import { rememberHotspotKey } from '@/services/controllerWifi';
 import { useAppStore } from '@/store/appStore';
+import { showToast } from '@/store/toastStore';
 import { font, useTheme } from '@/theme';
 
 type Step = 'scan' | 'manual' | 'join' | 'details' | 'wifi';
@@ -190,6 +191,19 @@ export default function AddDeviceScreen() {
       setWaitStart(Date.now());
       setStep('wifi');
     } catch (e) {
+      if (errorCode(e) === 'already_owned') {
+        try {
+          await joinSharedDevice(deviceId, claim);
+          selectDevice(deviceId);
+          showToast(t('share.joined', { id: deviceId }), 'success');
+          router.dismissTo('/');
+          return;
+        } catch (joinErr) {
+          const jc = errorCode(joinErr);
+          setClaimError(t(`errors.${jc === 'invalid_code' ? 'already_owned' : jc}`));
+          return;
+        }
+      }
       setClaimError(t(`errors.${errorCode(e)}`));
     } finally {
       setClaiming(false);

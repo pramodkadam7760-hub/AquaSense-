@@ -377,9 +377,9 @@ export class FirebaseDeviceService implements DeviceService {
     // Already owner or already joined? (Other users get permission_denied reading /info.)
     try {
       const infoSnap = await get(ref(firebase.db, dev(id, 'info')));
-      if (infoSnap.exists()) throw new ServiceError('already_owned');
-    } catch (e) {
-      if (e instanceof ServiceError) throw e;
+      if (infoSnap.exists()) return;
+    } catch {
+      // ignore permission_denied
     }
 
     const firstRole: MemberRole = code.startsWith('V') ? 'view' : 'control';
@@ -446,11 +446,9 @@ export class FirebaseDeviceService implements DeviceService {
 
     try {
       const infoRes = await fetch(`${dbUrl}/devices/${id}/info.json?${authParam}`);
-      if (infoRes.ok && (await infoRes.json()) != null) {
-        throw new ServiceError('already_owned');
-      }
-    } catch (e) {
-      if (e instanceof ServiceError) throw e;
+      if (infoRes.ok && (await infoRes.json()) != null) return;
+    } catch {
+      // ignore permission_denied
     }
 
     const firstRole: MemberRole = code.startsWith('V') ? 'view' : 'control';
