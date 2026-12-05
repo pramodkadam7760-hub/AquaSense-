@@ -345,6 +345,40 @@ static void applyAppSettings(const CloudSettings& s) {
 
 static void otaService(bool cloudOk);   // ota_update.h
 
+// Copies the current controller state into the thread-safe snapshot for core 0.
+void cloudPushSnapshot() {
+  if (!cloudCommands) return;
+  unsigned long now = millis();
+  CloudSnapshot s;
+  s.levelPct = lastReadingValid ? lastLevelPct : NAN;
+  // Newest raw distance (the app's tank setup shows it live); unknown when old or no echo
+  s.distanceCm = (setupDistanceCm > 0 && now - setupReadingMs < 60000UL) ? setupDistanceCm : NAN;
+  s.motorOn = relayOn;
+  s.mode = appMode(state);
+  s.fault = appFault(fault);
+  s.lastStop = appStop(lastStopReason);
+  s.lastStart = lastStartReason;
+  s.motorOnForMs = relayOn ? now - motorStartMs : 0;
+  s.restLeftMs = (state == State::RESTING && !restDone())
+                   ? (int32_t)(cfg.minOffSec * 1000UL - (now - motorStopMs)) : -1;
+  s.nodeOnline = cfg.nodeId != 0 && nodeOnline();
+  s.nodeHeard = everHeardNode;
+  s.setupDone = cfg.commissioned != 0;
+  s.battMv = lastBattMv;
+  s.rssi = (int16_t)lastRssi;
+  s.snr = lastSnr;
+  strlcpy(s.schedulesKey, schedTable.key, sizeof(s.schedulesKey));
+  strlcpy(s.waitId, schedWaitId, sizeof(s.waitId));
+  s.waitReason = schedWaitId[0] ? schedWaitReason : nullptr;
+  CloudSettings l = settingsFromCfg();
+  portENTER_CRITICAL(&cloudLock);
+  cloudSnap = s;
+  cloudLocal = l;
+  cloudLocalSet = cfg.commissioned != 0;
+  cloudReady = true;
+  portEXIT_CRITICAL(&cloudLock);
+}
+
 // Every loop on core 1. Cheap: a struct copy every 200 ms (or right away on relay/state/fault change)
 // and two non-blocking queue reads.
 void cloudService() {
@@ -361,34 +395,7 @@ void cloudService() {
     lastSnapRelay = relayOn;
     lastSnapState = state;
     lastSnapFault = fault;
-    CloudSnapshot s;
-    s.levelPct = lastReadingValid ? lastLevelPct : NAN;
-    // Newest raw distance (the app's tank setup shows it live); unknown when old or no echo
-    s.distanceCm = (setupDistanceCm > 0 && now - setupReadingMs < 60000UL) ? setupDistanceCm : NAN;
-    s.motorOn = relayOn;
-    s.mode = appMode(state);
-    s.fault = appFault(fault);
-    s.lastStop = appStop(lastStopReason);
-    s.lastStart = lastStartReason;
-    s.motorOnForMs = relayOn ? now - motorStartMs : 0;
-    s.restLeftMs = (state == State::RESTING && !restDone())
-                     ? (int32_t)(cfg.minOffSec * 1000UL - (now - motorStopMs)) : -1;
-    s.nodeOnline = cfg.nodeId != 0 && nodeOnline();
-    s.nodeHeard = everHeardNode;
-    s.setupDone = cfg.commissioned != 0;
-    s.battMv = lastBattMv;
-    s.rssi = (int16_t)lastRssi;
-    s.snr = lastSnr;
-    strlcpy(s.schedulesKey, schedTable.key, sizeof(s.schedulesKey));
-    strlcpy(s.waitId, schedWaitId, sizeof(s.waitId));
-    s.waitReason = schedWaitId[0] ? schedWaitReason : nullptr;
-    CloudSettings l = settingsFromCfg();
-    portENTER_CRITICAL(&cloudLock);
-    cloudSnap = s;
-    cloudLocal = l;
-    cloudLocalSet = cfg.commissioned != 0;
-    cloudReady = true;
-    portEXIT_CRITICAL(&cloudLock);
+    cloudPushSnapshot();
   }
 
   CloudCommand c;
@@ -620,12 +627,26 @@ static bool cloudServiceState() {
   return cloudWriteState(s);
 }
 
+// Immediately pushes /state if relay, mode, or fault changed while core 0 was busy elsewhere.
+static bool cloudFlushUrgentState() {
+  if (!cloudReady) return true;
+  CloudSnapshot s;
+  portENTER_CRITICAL(&cloudLock);
+  s = cloudSnap;
+  portEXIT_CRITICAL(&cloudLock);
+  bool urgent = s.motorOn != cloudSent.motorOn || s.mode != cloudSent.mode || s.fault != cloudSent.fault;
+  if (!urgent) return true;
+  cloudStateAgain = false;
+  return cloudWriteState(s);
+}
+
 #include "notify.h"
 
 // ---- events -------------------------------------------------------------------------------
 static bool cloudServiceEvents() {
   CloudEvent e;
   for (int i = 0; i < 4 && xQueuePeek(cloudEvents, &e, 0) == pdTRUE; i++) {
+    if (!cloudFlushUrgentState()) return false;
     JsonDocument doc;
     doc["type"] = e.type;
     if (cloudHaveTime) doc["at"] = cloudAt(e.ms); else doc["at"][".sv"] = "timestamp";
@@ -645,6 +666,7 @@ static bool cloudServiceEvents() {
     if (code <= 0 || code == 401 || code >= 500) return false;   // try again later
     if (code != 200) LOG("[CLOUD] Event %s refused (HTTP %d) - dropped", e.type, code);
     xQueueReceive(cloudEvents, &e, 0);
+    if (!cloudFlushUrgentState()) return false;
     if (code == 200) notifyForEvent(e);                  // the owner's alert, if switched on
   }
   return true;
@@ -1051,8 +1073,11 @@ static bool cloudStep() {
   if (!cloudServiceEvents()) return false;
   if (!cloudServiceState()) return false;
   if (!cloudServiceLevels()) return false;
+  if (!cloudFlushUrgentState()) return false;
   if (!cloudServiceSettings()) return false;
+  if (!cloudFlushUrgentState()) return false;
   if (!cloudServiceSchedules()) return false;
+  if (!cloudFlushUrgentState()) return false;
   if (!cloudServiceAnswers()) return false;
   if (!cloudServiceStream()) return false;
   if (!cloudServiceState()) return false;

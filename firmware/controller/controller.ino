@@ -100,7 +100,7 @@
 // ============================================================================
 //  FIXED PRODUCT CONSTANTS
 // ============================================================================
-#define FW_VERSION              "1.8.5"
+#define FW_VERSION              "1.8.6"
 #define SENSOR_BLIND_ZONE_CM    20.0f     // AJ-SR04M cannot see closer than this
 #define START_CONFIRM_COUNT     2         // consecutive low readings before start
 #define STOP_CONFIRM_COUNT      2         // consecutive full readings before stop
@@ -112,6 +112,8 @@
 #define STATUS_PRINT_MS         30000UL
 #define WDT_TIMEOUT_S           8
 #define REG_SYNC_WORD           0x39
+#define REG_IRQ_FLAGS           0x12
+#define IRQ_TX_DONE_MASK        0x08
 #define EVENT_LOG_SIZE          30
 #define PAIRING_WINDOW_SEC      180       // "pair" listens this long
 #define PENDING_START_MAX_SEC   660       // pending start gives up after 11 min (2 battery reports)
@@ -479,6 +481,7 @@ void enterState(State s) {
   LOG("[STATE] %s -> %s", stateName(state), stateName(s));
   state = s;
   stateSinceMs = millis();
+  cloudPushSnapshot();
 }
 
 void startMotor(const char* why) {
@@ -499,6 +502,7 @@ void startMotor(const char* why) {
   lastStartReason = appStartReason(why);
   cloudEventMotorOn(lastLevelPct, lastStartReason);
   enterState(State::RUNNING);
+  cloudPushSnapshot();
 }
 
 void stopMotor(StopReason reason) {
@@ -516,6 +520,7 @@ void stopMotor(StopReason reason) {
     insightsMotorOff(reason, ran);
   }
   lastStopReason = reason;
+  cloudPushSnapshot();
 }
 
 void raiseFault(Fault f) {
@@ -769,6 +774,15 @@ uint8_t readLoraReg(uint8_t addr) {
   return v;
 }
 
+void writeLoraReg(uint8_t addr, uint8_t val) {
+  SPI.beginTransaction(SPISettings(8E6, MSBFIRST, SPI_MODE0));
+  digitalWrite(PIN_LORA_SS, LOW);
+  SPI.transfer(addr | 0x80);
+  SPI.transfer(val);
+  digitalWrite(PIN_LORA_SS, HIGH);
+  SPI.endTransaction();
+}
+
 bool radioInit() {
   LoRa.setPins(PIN_LORA_SS, PIN_LORA_RST, PIN_LORA_DIO0);
   if (!LoRa.begin(LORA_FREQ_HZ)) return false;
@@ -798,12 +812,28 @@ uint16_t nextReportSec();
 void wizPrompt();
 
 void sendAck(uint32_t nodeId, uint32_t seq) {
+  if (readLoraReg(REG_SYNC_WORD) != LORA_SYNC_WORD) {
+    radioRestart("radio registers lost before ACK");
+  }
   char ack[48];
   snprintf(ack, sizeof(ack), "AK1,%lu,%lu,%d,%u", (unsigned long)nodeId, (unsigned long)seq,
            relayOn ? 1 : 0, nextReportSec());
-  LoRa.beginPacket();
+  if (!LoRa.beginPacket()) {
+    radioRestart("radio stuck before ACK");
+    if (!LoRa.beginPacket()) return;
+  }
   LoRa.print(ack);
-  LoRa.endPacket();
+  LoRa.endPacket(true);   // async TX so a supply dip never hangs core 1 until WDT reboot
+  unsigned long start = millis();
+  while ((readLoraReg(REG_IRQ_FLAGS) & IRQ_TX_DONE_MASK) == 0) {
+    if (millis() - start >= 2500UL) {
+      radioRestart("ACK TX timeout (supply dip / noise)");
+      return;
+    }
+    esp_task_wdt_reset();
+    delay(5);
+  }
+  writeLoraReg(REG_IRQ_FLAGS, IRQ_TX_DONE_MASK);
 }
 
 void pairWith(uint32_t nodeId, const char* how) {
