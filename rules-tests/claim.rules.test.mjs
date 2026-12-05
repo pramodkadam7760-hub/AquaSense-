@@ -395,6 +395,26 @@ describe('firmware release note', () => {
   });
 });
 
+describe('retired controllers', () => {
+  it('blocks controller tokens and owners from recreating a permanently removed device', async () => {
+    assert.ok((await set('owner', `retiredControllers/${DEV}`, true)).ok);
+    assert.equal(
+      (await set(`device_${DEV}`, `devices/${DEV}/state`, { updatedAt: TS })).ok,
+      false,
+    );
+    assert.equal(
+      (await call('POST', `device_${DEV}`, `devices/${DEV}/events`, { type: 'device_boot', at: TS }))
+        .ok,
+      false,
+    );
+    assert.equal(
+      (await set('carol', `users/carol/devices/${DEV}`, true)).ok,
+      false,
+    );
+    assert.ok((await set('owner', `retiredControllers/${DEV}`, null)).ok);
+  });
+});
+
 describe('controller sends its owner\'s alerts', () => {
   const CTRL = `device_${DEV}`;
   before(async () => {

@@ -1,0 +1,895 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f4f7fb" />
+    <title>AquaSense · Admin</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #14213d;
+        --muted: #718096;
+        --line: #e5ebf3;
+        --blue: #4169df;
+        --blue-soft: #edf2ff;
+        --green: #12815e;
+        --green-soft: #e8f7f0;
+        --red: #c93d48;
+        --red-soft: #fff0f0;
+        --amber: #a5680b;
+        --amber-soft: #fff5df;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: #f4f7fb;
+        color: var(--ink);
+        font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      button, input { font: inherit; }
+      .shell { max-width: 1240px; margin: 0 auto; padding: 32px 28px 56px; }
+      .topbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 30px; }
+      .brand { display: flex; align-items: center; gap: 12px; }
+      .logo { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 14px; color: white; background: linear-gradient(145deg, #75a1ff, #4169df); font-size: 22px; font-weight: 800; }
+      .brand-name { font-size: 17px; font-weight: 750; letter-spacing: -.02em; }
+      .brand-sub { color: var(--muted); font-size: 12px; }
+      .account { display: flex; align-items: center; gap: 12px; }
+      .account-email { color: var(--muted); font-size: 13px; }
+      .button { border: 0; border-radius: 10px; padding: 10px 14px; color: white; background: var(--blue); font-weight: 650; cursor: pointer; }
+      .button:disabled { cursor: wait; opacity: .65; }
+      .button-quiet { color: var(--ink); background: white; border: 1px solid var(--line); }
+      h1 { margin: 0; font-size: clamp(28px, 4vw, 38px); letter-spacing: -.04em; line-height: 1.15; }
+      .subtitle { margin: 9px 0 24px; color: var(--muted); }
+      .release { display: flex; align-items: center; gap: 10px; margin: 0 0 20px; padding: 13px 16px; background: var(--blue-soft); border-radius: 14px; color: #254cae; font-size: 14px; }
+      .release strong { font-weight: 750; }
+      .issue-section { margin: 0 0 20px; padding: 17px; border: 1px solid var(--line); border-radius: 16px; background: white; box-shadow: 0 4px 18px #263d6508; }
+      .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+      .section-heading h2 { margin: 0; font-size: 17px; }
+      .section-heading p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+      .issue-count { color: var(--red); font-size: 12px; font-weight: 750; }
+      .issue-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 9px; }
+      .issue-card { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 12px; border: 1px solid #f1dddd; border-radius: 12px; color: var(--ink); background: #fffafa; text-align: left; cursor: pointer; }
+      .issue-mark { flex: 0 0 auto; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 50%; color: var(--red); background: var(--red-soft); font-weight: 800; }
+      .issue-title { font-size: 13px; font-weight: 750; }
+      .issue-device, .issue-detail { display: block; color: var(--muted); font-size: 11px; }
+      .healthy-message { padding: 10px 12px; border-radius: 10px; color: var(--green); background: var(--green-soft); font-size: 13px; font-weight: 650; }
+      .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 22px; }
+      .metric { padding: 18px; border: 1px solid var(--line); background: white; border-radius: 16px; box-shadow: 0 4px 18px #263d6508; }
+      .metric-label { color: var(--muted); font-size: 13px; font-weight: 600; }
+      .metric-value { margin-top: 5px; font-size: 30px; font-weight: 750; letter-spacing: -.04em; }
+      .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 20px 0 12px; }
+      .filters { display: flex; flex-wrap: wrap; gap: 7px; }
+      .filter { padding: 8px 12px; border: 1px solid var(--line); border-radius: 999px; color: #59677e; background: white; cursor: pointer; font-size: 13px; font-weight: 650; }
+      .filter.active { border-color: #cbd8ff; color: #274db0; background: var(--blue-soft); }
+      .search { width: min(100%, 290px); padding: 10px 13px; border: 1px solid var(--line); border-radius: 10px; outline: none; background: white; }
+      .search:focus, .input:focus { border-color: #8ba6f5; box-shadow: 0 0 0 3px #4169df1a; }
+      .table-wrap { overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: white; box-shadow: 0 4px 18px #263d6508; }
+      table { width: 100%; border-collapse: collapse; text-align: left; }
+      th { padding: 12px 16px; color: #7b8798; background: #fafbfd; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; }
+      td { padding: 15px 16px; border-top: 1px solid #edf0f5; vertical-align: middle; }
+      tbody tr:hover { background: #fbfcff; }
+      .device-name { font-weight: 700; }
+      .device-id, .secondary { display: block; color: var(--muted); font-size: 12px; }
+      .pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+      .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+      .online { color: var(--green); background: var(--green-soft); }
+      .offline { color: #687589; background: #eef1f5; }
+      .fault { color: var(--red); background: var(--red-soft); }
+      .no-fault { color: var(--green); background: var(--green-soft); }
+      .needs-update { color: var(--amber); background: var(--amber-soft); }
+      .current { color: #52627a; background: #f0f3f7; }
+      .firmware { font-weight: 700; white-space: nowrap; }
+      .row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+      .level-reading { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+      .level-reading strong { font-size: 17px; }
+      .level-reading .secondary { margin: 0; }
+      .live-reading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 12px 22px 0; padding: 14px 16px; border: 1px solid #dce7ff; border-radius: 13px; background: #f5f8ff; }
+      .live-label { color: #52627a; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+      .live-value { font-size: 27px; font-weight: 800; letter-spacing: -.04em; }
+      .live-meta { color: var(--muted); font-size: 12px; text-align: right; }
+      .live-status { display: inline-flex; align-items: center; gap: 6px; color: var(--green); font-weight: 700; }
+      .live-status.stale { color: var(--amber); }
+      .analytics-card { margin: 12px 22px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 13px; background: white; }
+      .analytics-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+      .analytics-head h3 { margin: 0; font-size: 15px; }
+      .analytics-head p { margin: 3px 0 0; color: var(--muted); font-size: 11px; }
+      .estimate-tag { padding: 4px 8px; border-radius: 999px; color: #53627a; background: #f0f3f7; font-size: 10px; font-weight: 750; white-space: nowrap; }
+      .analytics-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+      .analytics-metric { padding: 9px; border-radius: 10px; background: #f7f9fc; }
+      .analytics-metric strong { display: block; font-size: 17px; }
+      .analytics-metric span { color: var(--muted); font-size: 10px; }
+      .usage-chart { display: grid; gap: 7px; margin-top: 12px; }
+      .usage-day { display: grid; grid-template-columns: 72px minmax(40px, 1fr) 58px; align-items: center; gap: 8px; font-size: 11px; }
+      .usage-day-label { color: var(--muted); }
+      .usage-track { height: 7px; overflow: hidden; border-radius: 999px; background: #edf1f7; }
+      .usage-bar { height: 100%; border-radius: inherit; background: linear-gradient(90deg, #78a3ff, #4169df); }
+      .usage-litres { text-align: right; font-weight: 700; }
+      .analytics-note { margin: 11px 0 0; color: var(--muted); font-size: 10px; }
+      .empty { padding: 40px 20px; text-align: center; color: var(--muted); }
+      .notice { min-height: 22px; margin: 12px 0; color: var(--muted); font-size: 13px; }
+      .notice.error { color: var(--red); }
+      .footnote { color: var(--muted); font-size: 12px; margin-top: 13px; }
+      .logs-button { padding: 7px 10px; color: #274db0; border: 1px solid #dbe4ff; border-radius: 9px; background: #f4f6ff; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+      .logs-overlay { position: fixed; z-index: 5; inset: 0; display: grid; place-items: center; padding: 20px; background: #101a2db8; }
+      .logs-card { display: flex; flex-direction: column; width: min(1080px, 100%); max-height: min(900px, 92vh); min-height: min(520px, 90vh); overflow: hidden; border: 1px solid var(--line); border-radius: 18px; background: white; box-shadow: 0 24px 80px #0004; }
+      .logs-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 22px 14px; border-bottom: 1px solid var(--line); }
+      .logs-title { margin: 0; font-size: 21px; }
+      .logs-subtitle { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+      .logs-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 22px; border-bottom: 1px solid var(--line); }
+      .danger-button { padding: 8px 10px; color: #a32f3a; border: 1px solid #f3d3d5; border-radius: 9px; background: #fff8f8; font-size: 12px; font-weight: 700; cursor: pointer; }
+      .logs-tabs { display: flex; gap: 6px; padding: 12px 22px 0; }
+      .logs-tab { padding: 8px 12px; border: 0; border-radius: 9px 9px 0 0; color: var(--muted); background: transparent; font-weight: 700; cursor: pointer; }
+      .logs-tab.active { color: #274db0; background: var(--blue-soft); }
+      .logs-content { flex: 1; overflow: auto; padding: 8px 22px 18px; }
+      .log-entry { display: grid; grid-template-columns: 190px 160px minmax(0, 1fr); gap: 12px; align-items: start; padding: 12px 0; border-bottom: 1px solid #edf0f5; }
+      .log-time { color: #52627a; font-size: 12px; }
+      .log-kind { font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+      .log-detail { color: var(--muted); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .logs-empty { padding: 35px 12px; text-align: center; color: var(--muted); }
+      .logs-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 22px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+      .load-more { padding: 7px 11px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: white; font-weight: 650; cursor: pointer; }
+      .login-wrap { min-height: 78vh; display: grid; place-items: center; }
+      .login-card { width: min(100%, 410px); padding: 30px; border: 1px solid var(--line); border-radius: 20px; background: white; box-shadow: 0 18px 55px #263d6512; }
+      .login-card h1 { font-size: 26px; }
+      .login-copy { margin: 8px 0 24px; color: var(--muted); }
+      .field { display: block; margin-bottom: 15px; color: #56647a; font-size: 13px; font-weight: 650; }
+      .input { display: block; width: 100%; margin-top: 6px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; outline: none; }
+      .login-card .button { width: 100%; margin-top: 4px; }
+      [hidden] { display: none !important; }
+      @media (max-width: 760px) {
+        .shell { padding: 20px 15px 40px; }
+        .topbar { margin-bottom: 25px; }
+        .account-email { display: none; }
+        .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+        .metric { padding: 14px; }
+        .metric-value { font-size: 26px; }
+        .toolbar { align-items: stretch; }
+        .search { width: 100%; }
+        .table-wrap { overflow: visible; border: 0; background: transparent; box-shadow: none; }
+        table, tbody, tr, td { display: block; width: 100%; }
+        thead { display: none; }
+        tbody { display: grid; gap: 10px; }
+        tbody tr { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 10px; padding: 15px; border: 1px solid var(--line); border-radius: 15px; background: white; }
+        td { padding: 0; border: 0; min-width: 0; }
+        td::before { content: attr(data-label); display: block; margin-bottom: 4px; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+        td:first-child { grid-column: 1 / -1; }
+        td:last-child { grid-column: 1 / -1; }
+        .logs-overlay { padding: 0; }
+        .logs-card { width: 100%; height: 100%; max-height: 100%; min-height: 100%; border-radius: 0; }
+        .logs-head, .logs-actions { padding-left: 15px; padding-right: 15px; }
+        .live-reading { margin-left: 15px; margin-right: 15px; }
+        .analytics-card { margin-left: 15px; margin-right: 15px; }
+        .analytics-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .issue-section { padding: 13px; }
+        .logs-tabs { padding-left: 15px; padding-right: 15px; }
+        .logs-content { padding-left: 15px; padding-right: 15px; }
+        .logs-footer { padding-left: 15px; padding-right: 15px; }
+        .log-entry { grid-template-columns: 1fr; gap: 3px; }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="logo" aria-hidden="true">A</div>
+          <div><div class="brand-name">AquaSense</div><div class="brand-sub">Operations console</div></div>
+        </div>
+        <div id="account" class="account" hidden>
+          <span id="account-email" class="account-email"></span>
+          <button id="sign-out" class="button button-quiet" type="button">Sign out</button>
+        </div>
+      </header>
+
+      <section id="login-view" class="login-wrap">
+        <form id="login-form" class="login-card">
+          <h1>Admin sign in</h1>
+          <p class="login-copy">Sign in with an authorized AquaSense admin account.</p>
+          <label class="field">Email<input id="email" class="input" type="email" autocomplete="username" required /></label>
+          <label class="field">Password<input id="password" class="input" type="password" autocomplete="current-password" required /></label>
+          <button id="login-button" class="button" type="submit">Sign in</button>
+          <div id="login-notice" class="notice" role="status"></div>
+        </form>
+      </section>
+
+      <section id="dashboard" hidden>
+        <h1>Controller fleet</h1>
+        <p class="subtitle">Live health, active faults and firmware status across your controllers.</p>
+        <section class="issue-section" aria-labelledby="issues-title">
+          <div class="section-heading">
+            <div><h2 id="issues-title">Issues to check</h2><p>Controller, sensor, battery, and recent health alerts.</p></div>
+            <span id="issue-count" class="issue-count"></span>
+          </div>
+          <div id="issues-list" class="issue-list"></div>
+        </section>
+        <div id="release" class="release" hidden></div>
+        <div class="metrics">
+          <article class="metric"><div class="metric-label">Total controllers</div><div id="total-count" class="metric-value">—</div></article>
+          <article class="metric"><div class="metric-label">Online</div><div id="online-count" class="metric-value">—</div></article>
+          <article class="metric"><div class="metric-label">Active faults</div><div id="fault-count" class="metric-value">—</div></article>
+          <article class="metric"><div class="metric-label">Updates needed</div><div id="update-count" class="metric-value">—</div></article>
+        </div>
+        <div class="toolbar">
+          <div class="filters" role="group" aria-label="Filter controllers">
+            <button class="filter active" data-filter="all" type="button">All</button>
+            <button class="filter" data-filter="offline" type="button">Offline</button>
+            <button class="filter" data-filter="fault" type="button">Faults</button>
+            <button class="filter" data-filter="update" type="button">Update needed</button>
+          </div>
+          <input id="search" class="search" type="search" placeholder="Search name or controller ID" aria-label="Search controllers" />
+        </div>
+        <div id="notice" class="notice" role="status">Connecting…</div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Controller</th><th>Connection</th><th>Level</th><th>Firmware</th><th>Fault</th><th>Last seen</th><th></th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <div id="empty" class="empty" hidden>No controllers match this filter.</div>
+        </div>
+        <p class="footnote">Online/offline updates live when controller status changes. Offline means no status update for 60 seconds; other fleet details refresh every 30 seconds.</p>
+      </section>
+      <section id="logs-panel" class="logs-overlay" role="dialog" aria-modal="true" aria-labelledby="logs-title" hidden>
+        <div class="logs-card">
+          <div class="logs-head">
+            <div>
+              <h2 id="logs-title" class="logs-title">Controller logs</h2>
+              <p id="logs-subtitle" class="logs-subtitle"></p>
+            </div>
+            <button id="close-logs" class="button button-quiet" type="button" aria-label="Close logs">Close</button>
+          </div>
+          <div class="logs-actions">
+            <button id="export-logs" class="logs-button" type="button">Download complete logs (JSON)</button>
+            <button class="danger-button" data-delete-logs="events" type="button">Delete event history</button>
+            <button class="danger-button" data-delete-logs="levels" type="button">Delete level history</button>
+          </div>
+          <div class="live-reading">
+            <div><div class="live-label">Live tank level</div><div id="live-value" class="live-value">—</div></div>
+            <div id="live-meta" class="live-meta">Waiting for controller update…</div>
+          </div>
+          <section class="analytics-card" aria-labelledby="analytics-title">
+            <div class="analytics-head">
+              <div><h3 id="analytics-title">Estimated water use · last 7 days</h3><p id="analytics-subtitle">Calculated from completed pump fills</p></div>
+              <span class="estimate-tag">ESTIMATE</span>
+            </div>
+            <div class="analytics-metrics">
+              <div class="analytics-metric"><strong id="water-total">—</strong><span>Filled / used</span></div>
+              <div class="analytics-metric"><strong id="water-average">—</strong><span>Average per day</span></div>
+              <div class="analytics-metric"><strong id="water-fills">—</strong><span>Completed fills</span></div>
+              <div class="analytics-metric"><strong id="water-runtime">—</strong><span>Pump run time</span></div>
+            </div>
+            <div id="usage-chart" class="usage-chart"></div>
+            <p class="analytics-note">Estimate = completed fill level-rise × configured tank capacity. It is not a water meter; water drawn while the pump runs is not measured separately.</p>
+          </section>
+          <div class="logs-tabs" role="tablist" aria-label="Log type">
+            <button class="logs-tab active" data-log-tab="events" role="tab" type="button">Events</button>
+            <button class="logs-tab" data-log-tab="sensor" role="tab" type="button">Sensor</button>
+            <button class="logs-tab" data-log-tab="levels" role="tab" type="button">Tank levels</button>
+            <button class="logs-tab" data-log-tab="commands" role="tab" type="button">Commands</button>
+          </div>
+          <div id="logs-content" class="logs-content" role="tabpanel"></div>
+          <div class="logs-footer">
+            <span id="logs-count"></span>
+            <button id="load-more-logs" class="load-more" type="button" hidden>Load older</button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      let idToken = null;
+      let devices = [];
+      let latestVersion = null;
+      let activeFilter = 'all';
+      let apiKey = '';
+      let refreshTimer = null;
+      let statusAbortController = null;
+      let selectedDeviceId = null;
+      let selectedLogs = null;
+      let liveAbortController = null;
+      let waterChartRows = [];
+      let activeLogTab = 'events';
+      let logPageSize = 100;
+
+      function setNotice(message, error = false, target = $('notice')) {
+        target.textContent = message;
+        target.classList.toggle('error', error);
+      }
+      function compareVersions(a, b) {
+        const left = String(a).split('.').map((n) => parseInt(n, 10) || 0);
+        const right = String(b).split('.').map((n) => parseInt(n, 10) || 0);
+        for (let i = 0; i < 3; i++) {
+          const diff = (left[i] || 0) - (right[i] || 0);
+          if (diff) return diff;
+        }
+        return 0;
+      }
+      function needsUpdate(device) {
+        return !!device.firmware && device.firmware !== 'Unknown' && !!latestVersion &&
+          compareVersions(latestVersion, device.firmware) > 0;
+      }
+      function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+        })[char]);
+      }
+      function timeAgo(value) {
+        if (!value) return 'Never reported';
+        const mins = Math.max(0, Math.floor((Date.now() - value) / 60000));
+        if (mins < 1) return 'Just now';
+        if (mins < 60) return `${mins} min ago`;
+        const hours = Math.floor(mins / 60);
+        if (hours < 24) return `${hours} hr ago`;
+        return new Date(value).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      }
+      function render() {
+        const query = $('search').value.trim().toLowerCase();
+        const online = devices.filter((d) => d.online).length;
+        const faults = devices.filter((d) => d.fault).length;
+        const updates = devices.filter(needsUpdate).length;
+        $('total-count').textContent = devices.length;
+        $('online-count').textContent = online;
+        $('fault-count').textContent = faults;
+        $('update-count').textContent = updates;
+        const shown = devices.filter((d) => {
+          if (activeFilter === 'offline' && d.online) return false;
+          if (activeFilter === 'fault' && !d.fault) return false;
+          if (activeFilter === 'update' && !needsUpdate(d)) return false;
+          return !query || `${d.id} ${d.name}`.toLowerCase().includes(query);
+        }).sort((a, b) => {
+          const severity = (d) => (!d.online ? 0 : d.fault ? 1 : needsUpdate(d) ? 2 : 3);
+          return severity(a) - severity(b) || a.name.localeCompare(b.name);
+        });
+        $('rows').innerHTML = shown.map((d) => {
+          const status = d.online
+            ? '<span class="pill online"><span class="dot"></span>Online</span>'
+            : '<span class="pill offline"><span class="dot"></span>Offline</span>';
+          const firmware = d.firmware === 'Unknown' ? 'Unknown' : `v${escapeHtml(d.firmware)}`;
+          const update = needsUpdate(d)
+            ? `<span class="pill needs-update">Update to v${escapeHtml(latestVersion)}</span>`
+            : '<span class="pill current">Up to date</span>';
+          const faultTitle = d.issues?.find((issue) => issue.type === d.fault)?.title || readableCode(d.fault);
+          const fault = d.fault
+            ? `<span class="pill fault">${escapeHtml(faultTitle)}</span>`
+            : '<span class="pill no-fault">No active fault</span>';
+          return `<tr>
+            <td data-label="Controller"><span class="device-name">${escapeHtml(d.name)}</span><span class="device-id">${escapeHtml(d.id)}${d.claimed ? '' : ' · unclaimed'}</span></td>
+            <td data-label="Connection">${status}${d.motorOn ? '<span class="secondary">Motor running</span>' : ''}</td>
+            <td data-label="Level"><div class="level-reading"><strong>${d.levelPct == null ? '—' : `${escapeHtml(d.levelPct)}%`}</strong><span class="secondary">${d.online && d.nodeOnline ? 'Current' : 'Last reported'}</span></div></td>
+            <td data-label="Firmware"><span class="firmware">${firmware}</span><span class="secondary">${update}</span></td>
+            <td data-label="Fault">${fault}</td>
+            <td data-label="Last seen">${escapeHtml(timeAgo(d.updatedAt))}</td>
+            <td data-label="Actions"><div class="row-actions">
+              <button class="logs-button" type="button" data-open-logs="${escapeHtml(d.id)}">View logs</button>
+              <button class="danger-button" type="button" data-delete-controller="${escapeHtml(d.id)}">Delete controller</button>
+            </div></td>
+          </tr>`;
+        }).join('');
+        $('empty').hidden = shown.length > 0;
+        renderIssues();
+        if (selectedDeviceId && !$('logs-panel').hidden) {
+          const current = devices.find((device) => device.id === selectedDeviceId);
+          if (current) updateLiveReading(current);
+        }
+        if (latestVersion) {
+          $('release').hidden = false;
+          $('release').innerHTML = `Latest release <strong>v${escapeHtml(latestVersion)}</strong><span>·</span>${updates ? `${updates} controller${updates === 1 ? '' : 's'} need an update` : 'All known firmware versions are current'}`;
+        } else {
+          $('release').hidden = true;
+        }
+      }
+      async function loadDevices() {
+        try {
+          const response = await fetch('/api/devices', {
+            headers: { authorization: `Bearer ${idToken}` },
+            cache: 'no-store',
+          });
+          const data = await response.json();
+          if (response.status === 401) {
+            idToken = null;
+            clearInterval(refreshTimer);
+            $('dashboard').hidden = true;
+            $('account').hidden = true;
+            $('login-view').hidden = false;
+            setNotice(data.error || 'Please sign in again.', true, $('login-notice'));
+            return;
+          }
+          if (response.status === 403) throw new Error(data.error || 'This account does not have admin access.');
+          if (!response.ok) throw new Error(data.error || 'Could not load controller data.');
+          devices = Array.isArray(data.devices) ? data.devices : [];
+          latestVersion = data.release?.version || null;
+          render();
+          setNotice(`Updated ${new Date(data.serverTime || Date.now()).toLocaleTimeString()}`);
+        } catch (error) {
+          setNotice(error.message || 'Could not load controller data.', true);
+        }
+      }
+      async function watchFleetStatus() {
+        statusAbortController?.abort();
+        const controller = new AbortController();
+        statusAbortController = controller;
+        try {
+          const response = await fetch('/api/status', {
+            headers: { authorization: `Bearer ${idToken}` },
+            cache: 'no-store',
+            signal: controller.signal,
+          });
+          if (!response.ok || !response.body) {
+            if (response.status === 401) throw new Error('Your session expired. Please sign in again.');
+            throw new Error('Live status connection unavailable.');
+          }
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          while (idToken && !controller.signal.aborted) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const blocks = buffer.split(/\r?\n\r?\n/);
+            buffer = blocks.pop() || '';
+            for (const block of blocks) {
+              const dataLine = block.split(/\r?\n/).find((line) => line.startsWith('data:'));
+              if (!dataLine) continue;
+              const status = JSON.parse(dataLine.slice(5).trim());
+              const device = devices.find((item) => item.id === status.deviceId);
+              if (!device) continue;
+              if (status.removed) {
+                devices = devices.filter((item) => item.id !== status.deviceId);
+              } else {
+                device.online = status.online;
+                device.updatedAt = status.updatedAt;
+                device.levelPct = status.levelPct;
+                device.nodeOnline = status.nodeOnline;
+                device.nodeBattMv = status.nodeBattMv;
+                device.motorOn = status.motorOn;
+                device.fault = status.fault;
+                device.issues = (device.issues || []).filter((issue) =>
+                  issue.type !== 'controller_offline' &&
+                  issue.type !== 'sensor_offline' &&
+                  issue.type !== 'low_battery' &&
+                  issue.type !== 'ota_failed' &&
+                  !['LINK_LOST', 'SENSOR', 'MAX_RUN', 'NO_FLOW', 'POWER'].includes(issue.type),
+                );
+                if (!status.online) {
+                  device.issues.push({
+                    type: 'controller_offline',
+                    title: 'Controller offline',
+                    detail: 'No recent status update from the controller.',
+                    at: status.updatedAt || null,
+                  });
+                } else if (status.setupDone && !status.nodeOnline) {
+                  device.issues.push({
+                    type: 'sensor_offline',
+                    title: 'Tank sensor not reporting',
+                    detail: 'The controller is online but has not heard from the tank sensor.',
+                    at: status.updatedAt,
+                  });
+                }
+                if (status.online && status.nodeBattMv > 0 && status.nodeBattMv < 3400) {
+                  device.issues.push({
+                    type: 'low_battery',
+                    title: 'Tank sensor battery low',
+                    detail: `Sensor battery is ${(status.nodeBattMv / 1000).toFixed(2)} V.`,
+                    at: status.updatedAt,
+                  });
+                }
+                if (status.fault) {
+                  device.issues.push({
+                    type: status.fault,
+                    title: readableCode(status.fault),
+                    detail: 'An active controller fault needs attention.',
+                    at: status.updatedAt || null,
+                  });
+                }
+              }
+              render();
+            }
+          }
+          if (idToken && !controller.signal.aborted && statusAbortController === controller) {
+            setNotice('Live status disconnected. Reconnecting…');
+            setTimeout(() => {
+              if (idToken && statusAbortController === controller) void watchFleetStatus();
+            }, 5_000);
+          }
+        } catch (error) {
+          if (error.name !== 'AbortError' && idToken) {
+            setNotice(`${error.message || 'Live status disconnected.'} Retrying…`, true);
+            setTimeout(() => {
+              if (idToken && statusAbortController === controller) void watchFleetStatus();
+            }, 5_000);
+          }
+        }
+      }
+
+      function renderIssues() {
+        const issues = devices.flatMap((device) =>
+          (device.issues || []).map((issue) => ({ ...issue, device })),
+        ).sort((a, b) => Number(b.recent) - Number(a.recent) || (b.at || 0) - (a.at || 0));
+        $('issue-count').textContent = issues.length
+          ? `${issues.length} item${issues.length === 1 ? '' : 's'}`
+          : '';
+        $('issues-list').innerHTML = issues.length
+          ? issues.map(({ device, ...issue }) => `<button class="issue-card" type="button" data-issue-device="${escapeHtml(device.id)}">
+              <span class="issue-mark">!</span>
+              <span><span class="issue-title">${escapeHtml(issue.title)}${issue.recent ? ' · Recent alert' : ''}</span>
+              <span class="issue-device">${escapeHtml(device.name)} · ${escapeHtml(device.id)}</span>
+              <span class="issue-detail">${escapeHtml(issue.detail)}${issue.at ? ` · ${escapeHtml(timeAgo(issue.at))}` : ''}</span></span>
+            </button>`).join('')
+          : '<div class="healthy-message">No current issues detected. Controllers and sensors are reporting normally.</div>';
+      }
+      function renderWaterAnalytics(analytics) {
+        if (!analytics) return;
+        if (!analytics.tankLitres) {
+          $('analytics-subtitle').textContent = 'Set tank capacity to calculate litres';
+          $('water-total').textContent = '—';
+          $('water-average').textContent = '—';
+          $('water-fills').textContent = String(analytics.fills || 0);
+          $('water-runtime').textContent = `${analytics.pumpRunMinutes || 0} min`;
+          $('usage-chart').innerHTML = '<div class="logs-empty">Tank capacity is not set for this controller.</div>';
+          return;
+        }
+        $('analytics-subtitle').textContent = `Tank capacity: ${Number(analytics.tankLitres).toLocaleString('en-IN')} L`;
+        $('water-total').textContent = `${Math.round(analytics.estimatedLitres || 0).toLocaleString('en-IN')} L`;
+        $('water-average').textContent = `${Math.round(analytics.averageLitresPerDay || 0).toLocaleString('en-IN')} L`;
+        $('water-fills').textContent = String(analytics.fills || 0);
+        const minutes = Math.round(analytics.pumpRunMinutes || 0);
+        $('water-runtime').textContent = minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes} min`;
+        const daily = Array.isArray(analytics.daily) ? analytics.daily : [];
+        const peak = Math.max(1, ...daily.map((day) => Number(day.litres) || 0));
+        $('usage-chart').innerHTML = daily.map((day) => {
+          const label = new Date(`${day.date}T12:00:00Z`).toLocaleDateString('en-IN', {
+            weekday: 'short', day: 'numeric', timeZone: 'Asia/Kolkata',
+          });
+          const litres = Math.round(Number(day.litres) || 0);
+          const width = litres ? Math.max(3, Math.round(litres / peak * 100)) : 0;
+          return `<div class="usage-day" title="${escapeHtml(day.fills)} completed fill(s)">
+            <span class="usage-day-label">${escapeHtml(label)}</span>
+            <span class="usage-track"><span class="usage-bar" style="display:block;width:${width}%"></span></span>
+            <span class="usage-litres">${litres.toLocaleString('en-IN')} L</span>
+          </div>`;
+        }).join('') || '<div class="logs-empty">No fill history for this period.</div>';
+      }
+
+      function readableCode(value) {
+        return String(value ?? '').replaceAll('_', ' ').replace(/\b\w/g, (char) => char.toUpperCase());
+      }
+      function readableDetails(record, type) {
+        const details = [];
+        if (type === 'events') {
+          if (record.levelPct != null) details.push(`Tank level: ${record.levelPct}%`);
+          if (record.type === 'node_offline') details.push('The controller stopped receiving radio messages from the tank sensor.');
+          if (record.type === 'node_online') details.push('The controller received a tank-sensor message again.');
+          if (record.type === 'node_battery_low' && record.battMv == null) details.push('The tank sensor reported a low battery.');
+          if (record.startReason) details.push(`Started by: ${readableCode(record.startReason)}`);
+          if (record.stopReason) details.push(`Stopped by: ${readableCode(record.stopReason)}`);
+          if (record.fault) details.push(`Fault: ${readableCode(record.fault)}`);
+          if (record.ranSec != null) details.push(`Run time: ${Math.floor(record.ranSec / 60)} min ${record.ranSec % 60} sec`);
+          if (record.battMv != null) details.push(`Sensor battery: ${(record.battMv / 1000).toFixed(2)} V`);
+          if (record.fw) details.push(`Firmware: v${record.fw}`);
+          if (record.scheduleId) details.push(`Schedule: ${record.scheduleId}`);
+          if (record.skipReason) details.push(`Skipped because: ${readableCode(record.skipReason)}`);
+          if (record.dropPct != null) details.push(`Overnight level drop: ${record.dropPct}%`);
+          if (record.slowerPct != null) details.push(`Fill is ${record.slowerPct}% slower than usual`);
+        } else {
+          if (record.status) details.push(`Status: ${readableCode(record.status)}`);
+          if (record.reason) details.push(`Reason: ${readableCode(record.reason)}`);
+          if (record.doneAt) details.push(`Completed: ${new Date(record.doneAt).toLocaleString()}`);
+          if (record.settings) {
+            const s = record.settings;
+            details.push(`Setup: starts at ${s.startPct ?? '—'}%, stops at ${s.stopPct ?? '—'}%, auto refill ${s.autoRefill ? 'on' : 'off'}`);
+          }
+        }
+        return details.length ? details.join(' · ') : 'No additional details recorded';
+      }
+      function eventLabel(code) {
+        const labels = {
+          motor_on: 'Motor started', motor_off: 'Motor stopped',
+          fault_raised: 'Fault detected', fault_cleared: 'Fault cleared',
+          schedule_skipped: 'Scheduled fill skipped', node_battery_low: 'Sensor battery low',
+          node_offline: 'Sensor disconnected', node_online: 'Sensor reconnected',
+          device_boot: 'Controller restarted', firmware_updated: 'Firmware updated',
+          leak_suspected: 'Possible leak', pump_slow: 'Slow filling detected',
+        };
+        return labels[code] || readableCode(code);
+      }
+      function commandLabel(code) {
+        const labels = {
+          motor_on: 'Motor ON request', motor_off: 'Motor OFF request',
+          reset_fault: 'Reset fault', activate: 'Tank setup',
+          factory_reset: 'Factory reset', update_firmware: 'Firmware update',
+        };
+        return labels[code] || readableCode(code);
+      }
+      function updateLiveReading(data) {
+        const level = Number.isFinite(data.levelPct) ? `${Math.round(data.levelPct)}%` : 'No valid reading';
+        $('live-value').textContent = level;
+        const isLive = data.online === true && data.nodeOnline === true && data.levelPct != null;
+        const freshness = data.updatedAt ? `Controller update ${timeAgo(data.updatedAt)}` : 'No controller update received';
+        const sensorStatus = data.nodeOnline === false ? ' · sensor not reporting' : '';
+        $('live-meta').innerHTML = `<span class="live-status${isLive ? '' : ' stale'}">${isLive ? '● Live from sensor' : '● Last known reading'}</span><br>${escapeHtml(freshness + sensorStatus)}`;
+      }
+      function stopLiveStream() {
+        liveAbortController?.abort();
+        liveAbortController = null;
+      }
+      async function watchLive(deviceId) {
+        stopLiveStream();
+        const controller = new AbortController();
+        liveAbortController = controller;
+        try {
+          const response = await fetch(`/api/devices/${encodeURIComponent(deviceId)}/live`, {
+            headers: { authorization: `Bearer ${idToken}` },
+            cache: 'no-store',
+            signal: controller.signal,
+          });
+          if (!response.ok || !response.body) throw new Error('Live sensor feed unavailable');
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          while (selectedDeviceId === deviceId) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const blocks = buffer.split(/\r?\n\r?\n/);
+            buffer = blocks.pop() || '';
+            for (const block of blocks) {
+              const dataLine = block.split(/\r?\n/).find((line) => line.startsWith('data:'));
+              if (dataLine && selectedDeviceId === deviceId) {
+                updateLiveReading(JSON.parse(dataLine.slice(5).trim()));
+              }
+            }
+          }
+        } catch (error) {
+          if (error.name !== 'AbortError' && selectedDeviceId === deviceId) {
+            $('live-meta').textContent = 'Live sensor feed disconnected; showing last reported level.';
+          }
+        }
+      }
+
+      function logRows(type) {
+        if (!selectedLogs) return [];
+        if (type === 'sensor') {
+          const sensorEvents = Object.entries(selectedLogs.events || {}).filter(([, value]) => {
+            const event = value && typeof value === 'object' ? value : {};
+            return ['node_offline', 'node_online', 'node_battery_low'].includes(event.type) ||
+              (event.type === 'fault_raised' && ['SENSOR', 'LINK_LOST'].includes(event.fault));
+          });
+          return sensorEvents.map(([id, value]) => {
+            const record = value && typeof value === 'object' ? value : { value };
+            const when = Number(record.at) || 0;
+            let kind = eventLabel(record.type || 'sensor event');
+            if (record.type === 'fault_raised') {
+              kind = record.fault === 'LINK_LOST' ? 'Sensor connection fault' : 'Sensor reading fault';
+            }
+            return {
+              at: when ? new Date(when).toLocaleString() : 'Time not recorded',
+              kind,
+              detail: readableDetails(record, 'events'),
+              sortKey: when || id,
+            };
+          }).sort((a, b) => b.sortKey - a.sortKey);
+        }
+        if (type === 'levels') {
+          const rows = [];
+          for (const [date, hours] of Object.entries(selectedLogs.levels || {})) {
+            if (!hours || typeof hours !== 'object') continue;
+            for (const [hour, levelPct] of Object.entries(hours)) {
+              rows.push({
+                at: `${date} · ${String(hour).padStart(2, '0')}:00 IST`,
+                kind: 'Hourly tank-level reading',
+                detail: `Tank was ${levelPct}% full at this hour. This is history, not the live reading.`,
+                sortKey: `${date} ${String(hour).padStart(2, '0')}`,
+              });
+            }
+          }
+          return rows.sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+        }
+        const source = selectedLogs[type] || {};
+        return Object.entries(source).map(([id, value]) => {
+          const record = value && typeof value === 'object' ? value : { value };
+          const when = Number(record.at) || Number(record.doneAt) || 0;
+          const kind = type === 'events'
+            ? eventLabel(record.type || 'event')
+            : commandLabel(record.cmd || 'command');
+          return {
+            at: when ? new Date(when).toLocaleString() : 'Time not recorded',
+            kind,
+            detail: readableDetails(record, type),
+            sortKey: when,
+          };
+        }).sort((a, b) => b.sortKey - a.sortKey);
+      }
+      function renderLogs() {
+        if (!selectedLogs) return;
+        const allRows = logRows(activeLogTab);
+        const visible = allRows.slice(0, logPageSize);
+        $('logs-content').innerHTML = visible.length
+          ? visible.map((row) => `<article class="log-entry"><time class="log-time">${escapeHtml(row.at)}</time><span class="log-kind">${escapeHtml(row.kind)}</span><pre class="log-detail">${escapeHtml(row.detail)}</pre></article>`).join('')
+          : '<div class="logs-empty">No records in this section.</div>';
+        $('logs-count').textContent = `${visible.length} of ${allRows.length} records`;
+        $('load-more-logs').hidden = visible.length >= allRows.length;
+        document.querySelectorAll('.logs-tab').forEach((tab) => {
+          const active = tab.dataset.logTab === activeLogTab;
+          tab.classList.toggle('active', active);
+          tab.setAttribute('aria-selected', String(active));
+          const rows = logRows(tab.dataset.logTab);
+          const label = {
+            events: 'Events',
+            sensor: 'Sensor',
+            levels: 'Tank levels',
+            commands: 'Commands',
+          }[tab.dataset.logTab] || tab.dataset.logTab;
+          tab.textContent = `${label} (${rows.length})`;
+        });
+      }
+      async function openLogs(deviceId) {
+        selectedDeviceId = deviceId;
+        selectedLogs = null;
+        activeLogTab = 'events';
+        logPageSize = 100;
+        const device = devices.find((d) => d.id === deviceId);
+        $('logs-title').textContent = device?.name || 'Controller logs';
+        $('logs-subtitle').textContent = `${deviceId} · loading complete stored history…`;
+        if (device) updateLiveReading(device);
+        $('logs-content').innerHTML = '<div class="logs-empty">Loading logs…</div>';
+        $('logs-panel').hidden = false;
+        void watchLive(deviceId);
+        try {
+          const response = await fetch(`/api/devices/${encodeURIComponent(deviceId)}/logs`, {
+            headers: { authorization: `Bearer ${idToken}` },
+            cache: 'no-store',
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || 'Could not load this controller’s logs.');
+          if (selectedDeviceId !== deviceId) return;
+          selectedLogs = data;
+          renderWaterAnalytics(data.waterAnalytics);
+          $('logs-subtitle').textContent = `${deviceId} · complete stored event, hourly level and command history`;
+          renderLogs();
+        } catch (error) {
+          $('logs-content').innerHTML = `<div class="logs-empty">${escapeHtml(error.message)}</div>`;
+        }
+      }
+      async function deleteController(deviceId) {
+        const typed = window.prompt(
+          `Permanently remove controller ${deviceId}?\n\nThis deletes its Firebase records, claim code, owner link, offline marker, and its dedicated device login. The human customer account is kept. This ID will be retired; a replacement needs a new controller ID.\n\nPower the controller off first. Type the exact controller ID to continue:`,
+        );
+        if (typed !== deviceId) return;
+        if (!window.confirm(
+          `Final confirmation: permanently delete ${deviceId} and its controller login? This cannot be undone.`,
+        )) return;
+        try {
+          const response = await fetch(`/api/devices/${encodeURIComponent(deviceId)}`, {
+            method: 'DELETE',
+            headers: { authorization: `Bearer ${idToken}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ confirm: typed, permanent: true }),
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || 'Could not delete this controller.');
+          devices = devices.filter((device) => device.id !== deviceId);
+          if (selectedDeviceId === deviceId) closeLogs();
+          render();
+          setNotice(`Controller ${deviceId} permanently removed. Human customer account was not deleted.`);
+        } catch (error) {
+          setNotice(error.message || 'Could not delete this controller.', true);
+        }
+      }
+      async function deleteLogSection(type) {
+        if (!selectedDeviceId || !selectedLogs) return;
+        const label = type === 'events' ? 'event history' : 'hourly tank-level history';
+        const typed = window.prompt(`Permanently delete ${label} for ${selectedDeviceId}?\n\nType the controller ID to confirm:`);
+        if (typed !== selectedDeviceId) return;
+        if (!window.confirm(`Delete stored ${label} for ${selectedDeviceId}? This cannot be undone. The controller will continue recording new logs.`)) return;
+        try {
+          const response = await fetch(`/api/devices/${encodeURIComponent(selectedDeviceId)}/logs/${type}`, {
+            method: 'DELETE',
+            headers: { authorization: `Bearer ${idToken}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ confirm: typed }),
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || 'Could not delete these logs.');
+          selectedLogs[type] = {};
+          renderLogs();
+          setNotice(`Deleted ${label} for ${selectedDeviceId}.`);
+        } catch (error) {
+          $('logs-content').innerHTML = `<div class="logs-empty">${escapeHtml(error.message)}</div>`;
+        }
+      }
+      $('rows').addEventListener('click', (event) => {
+        const button = event.target.closest('[data-open-logs]');
+        if (button) void openLogs(button.dataset.openLogs);
+        const deleteButton = event.target.closest('[data-delete-controller]');
+        if (deleteButton) void deleteController(deleteButton.dataset.deleteController);
+      });
+      $('issues-list').addEventListener('click', (event) => {
+        const button = event.target.closest('[data-issue-device]');
+        if (button) void openLogs(button.dataset.issueDevice);
+      });
+      function closeLogs() {
+        $('logs-panel').hidden = true;
+        selectedDeviceId = null;
+        stopLiveStream();
+      }
+      $('close-logs').addEventListener('click', closeLogs);
+      $('logs-panel').addEventListener('click', (event) => {
+        if (event.target === $('logs-panel')) closeLogs();
+        const tab = event.target.closest('[data-log-tab]');
+        if (tab) {
+          activeLogTab = tab.dataset.logTab;
+          logPageSize = 100;
+          renderLogs();
+        }
+        const deleteButton = event.target.closest('[data-delete-logs]');
+        if (deleteButton) void deleteLogSection(deleteButton.dataset.deleteLogs);
+      });
+      $('load-more-logs').addEventListener('click', () => { logPageSize += 100; renderLogs(); });
+      $('export-logs').addEventListener('click', () => {
+        if (!selectedLogs) return;
+        const blob = new Blob([JSON.stringify(selectedLogs, null, 2)], { type: 'application/json' });
+        const href = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = href;
+        link.download = `${selectedDeviceId}-logs.json`;
+        link.click();
+        URL.revokeObjectURL(href);
+      });
+
+      $('login-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const button = $('login-button');
+        button.disabled = true;
+        setNotice('Signing in…', false, $('login-notice'));
+        try {
+          const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              email: $('email').value.trim(),
+              password: $('password').value,
+              returnSecureToken: true,
+            }),
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error?.message || 'Sign in failed.');
+          idToken = data.idToken;
+          $('account-email').textContent = data.email || '';
+          $('account').hidden = false;
+          $('login-view').hidden = true;
+          $('dashboard').hidden = false;
+          await loadDevices();
+          clearInterval(refreshTimer);
+          refreshTimer = setInterval(loadDevices, 30_000);
+          void watchFleetStatus();
+        } catch (error) {
+          const message = error.message === 'EMAIL_NOT_FOUND' || error.message === 'INVALID_PASSWORD'
+            ? 'Check your email and password.' : error.message;
+          setNotice(message, true, $('login-notice'));
+        } finally {
+          button.disabled = false;
+        }
+      });
+      $('sign-out').addEventListener('click', () => {
+        idToken = null;
+        devices = [];
+        clearInterval(refreshTimer);
+        statusAbortController?.abort();
+        statusAbortController = null;
+        stopLiveStream();
+        $('dashboard').hidden = true;
+        $('account').hidden = true;
+        $('login-view').hidden = false;
+        $('password').value = '';
+        setNotice('', false, $('login-notice'));
+      });
+      $('search').addEventListener('input', render);
+      document.querySelectorAll('.filter').forEach((button) => button.addEventListener('click', () => {
+        activeFilter = button.dataset.filter;
+        document.querySelectorAll('.filter').forEach((b) => b.classList.toggle('active', b === button));
+        render();
+      }));
+      fetch('/api/config').then((r) => r.json()).then((config) => {
+        apiKey = config.apiKey;
+      }).catch(() => setNotice('Could not connect to the dashboard server.', true, $('login-notice')));
+    </script>
+  </body>
+</html>

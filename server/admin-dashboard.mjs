@@ -1,0 +1,436 @@
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { applicationDefault, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { getDatabase } from 'firebase-admin/database';
+import { GoogleAuth } from 'google-auth-library';
+import { waterAnalytics } from './dashboard-utils.mjs';
+
+const appEnv = process.env.APP_ENV === 'production' ? 'prod' : 'dev';
+const firebaseConfigPath = fileURLToPath(
+  new URL(`../firebase/${appEnv}/google-services.json`, import.meta.url),
+);
+const firebaseConfig = JSON.parse(await readFile(firebaseConfigPath, 'utf8'));
+const databaseURL =
+  process.env.FIREBASE_DATABASE_URL ?? firebaseConfig.project_info?.firebase_url;
+const apiKey =
+  process.env.FIREBASE_WEB_API_KEY ?? firebaseConfig.client?.[0]?.api_key?.[0]?.current_key;
+if (!databaseURL || !apiKey) {
+  throw new Error(`Firebase database URL/API key missing in ${firebaseConfigPath}`);
+}
+
+initializeApp({ credential: applicationDefault(), databaseURL });
+const db = getDatabase();
+const auth = getAuth();
+const googleAuth = new GoogleAuth({
+  scopes: [
+    'https://www.googleapis.com/auth/userinfo.email',
+    'https://www.googleapis.com/auth/firebase.database',
+  ],
+});
+const dashboardHtml = await readFile(
+  fileURLToPath(new URL('./admin-dashboard/index.html', import.meta.url)),
+);
+const OFFLINE_AFTER_MS = 60_000;
+const LOW_SENSOR_BATTERY_MV = 3400;
+const fleetStateCache = new Map();
+const fleetStateSubscriptions = new Map();
+const fleetOnlineCache = new Map();
+const fleetClients = new Set();
+
+function json(res, status, value) {
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  });
+  res.end(JSON.stringify(value));
+}
+
+async function readJson(req) {
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > 4096) throw new Error('Request too large');
+  }
+  return JSON.parse(body || '{}');
+}
+
+async function requireAdmin(req, res) {
+  const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
+  if (!token) {
+    json(res, 401, { error: 'Sign in to continue.' });
+    return false;
+  }
+  try {
+    const decoded = await auth.verifyIdToken(token);
+    if (decoded.admin !== true) {
+      json(res, 403, { error: 'This account does not have admin access.' });
+      return false;
+    }
+    return true;
+  } catch {
+    json(res, 401, { error: 'Your session expired. Please sign in again.' });
+    return false;
+  }
+}
+
+async function listDeviceIds() {
+  const client = await googleAuth.getClient();
+  const accessToken = await client.getAccessToken();
+  if (!accessToken.token) throw new Error('Could not get a Firebase admin access token');
+  const response = await fetch(`${databaseURL.replace(/\/+$/, '')}/devices.json?shallow=true`, {
+    headers: { authorization: `Bearer ${accessToken.token}` },
+  });
+  if (!response.ok) throw new Error(`Could not list controller IDs (HTTP ${response.status})`);
+  const value = await response.json();
+  return value && typeof value === 'object' ? Object.keys(value) : [];
+}
+
+function fleetStatus(deviceId, state, now = Date.now()) {
+  const updatedAt = Number(state?.updatedAt) || 0;
+  return {
+    deviceId,
+    online: updatedAt > 0 && now - updatedAt <= OFFLINE_AFTER_MS,
+    updatedAt,
+    levelPct: Number.isFinite(state?.levelPct) ? state.levelPct : null,
+    nodeOnline: state?.nodeOnline === true,
+    nodeBattMv: Number(state?.nodeBattMv) || null,
+    motorOn: state?.motorOn === true,
+    fault: state?.fault && state.fault !== 'none' ? state.fault : null,
+    otaFailed: state?.ota?.status === 'failed',
+    setupDone: state?.setupDone === true,
+  };
+}
+
+function writeFleetEvent(res, status) {
+  if (!res.destroyed && !res.writableEnded) {
+    res.write(`data: ${JSON.stringify(status)}\n\n`);
+  }
+}
+
+function broadcastFleetStatus(status) {
+  for (const client of fleetClients) writeFleetEvent(client, status);
+}
+
+function removeFleetStateSubscription(id) {
+  const subscription = fleetStateSubscriptions.get(id);
+  if (subscription) {
+    subscription.ref.off('value', subscription.onValue);
+    fleetStateSubscriptions.delete(id);
+  }
+  fleetStateCache.delete(id);
+  fleetOnlineCache.delete(id);
+  broadcastFleetStatus({ deviceId: id, removed: true });
+}
+
+function refreshFleetOnlineTransitions() {
+  const now = Date.now();
+  for (const [id, state] of fleetStateCache) {
+    const status = fleetStatus(id, state, now);
+    if (fleetOnlineCache.get(id) === status.online) continue;
+    fleetOnlineCache.set(id, status.online);
+    broadcastFleetStatus(status);
+  }
+}
+
+async function syncFleetStateSubscriptions() {
+  try {
+    const ids = (await listDeviceIds()).filter(validDeviceId);
+    const current = new Set(ids);
+    for (const id of ids) {
+      if (fleetStateSubscriptions.has(id)) continue;
+      const stateRef = db.ref(`devices/${id}/state`);
+      const onValue = (snapshot) => {
+        const state = snapshot.val() ?? {};
+        fleetStateCache.set(id, state);
+        const status = fleetStatus(id, state);
+        fleetOnlineCache.set(id, status.online);
+        broadcastFleetStatus(status);
+      };
+      const onError = (error) => console.error(`Status subscription failed for ${id}:`, error);
+      stateRef.on('value', onValue, onError);
+      fleetStateSubscriptions.set(id, { ref: stateRef, onValue });
+    }
+    for (const [id, subscription] of fleetStateSubscriptions) {
+      if (current.has(id)) continue;
+      removeFleetStateSubscription(id);
+    }
+  } catch (error) {
+    console.error('Could not refresh controller status subscriptions:', error);
+  }
+}
+
+async function loadDevices() {
+  const ids = await listDeviceIds();
+  const now = Date.now();
+  const result = [];
+  // Fetch only the small info/state records, not each controller's full event and level history.
+  // Batches keep the request burst bounded as the fleet grows.
+  for (let start = 0; start < ids.length; start += 25) {
+    const batch = await Promise.all(ids.slice(start, start + 25).map(async (id) => {
+      const [infoSnap, stateSnap, eventsSnap] = await Promise.all([
+        db.ref(`devices/${id}/info`).get(),
+        db.ref(`devices/${id}/state`).get(),
+        db.ref(`devices/${id}/events`).orderByChild('at').limitToLast(20).get(),
+      ]);
+      const info = infoSnap.val() ?? {};
+      const state = stateSnap.val() ?? {};
+      const events = eventsSnap.val() ?? {};
+      const updatedAt = Number(state.updatedAt) || 0;
+      const online = updatedAt > 0 && now - updatedAt <= OFFLINE_AFTER_MS;
+      const issues = [];
+      const faultDetails = {
+        LINK_LOST: ['Sensor connection lost', 'The controller lost contact with the tank sensor; the pump is stopped for safety.'],
+        SENSOR: ['Sensor reading problem', 'The sensor is returning invalid readings. Check its position, wiring, and water surface.'],
+        MAX_RUN: ['Pump ran too long', 'The maximum run time was reached. Check the tank, pump, and for possible leaks.'],
+        NO_FLOW: ['Water level did not rise', 'The pump ran but the level did not rise enough. Check the water supply and pump.'],
+        POWER: ['Controller power problem', 'The controller restarted while switching the pump. Check the power supply.'],
+      };
+      if (!online) {
+        issues.push({ type: 'controller_offline', title: 'Controller offline', detail: 'No recent status update from the controller.', at: updatedAt || null });
+      }
+      if (state.fault && state.fault !== 'none') {
+        const [title, detail] = faultDetails[state.fault] ?? ['Controller fault', String(state.fault)];
+        issues.push({ type: state.fault, title, detail, at: updatedAt || null });
+      }
+      if (online && state.setupDone && state.nodeOnline === false) {
+        issues.push({ type: 'sensor_offline', title: 'Tank sensor not reporting', detail: 'The controller is online but has not heard from the tank sensor.', at: updatedAt });
+      }
+      const battMv = Number(state.nodeBattMv) || 0;
+      if (online && battMv > 0 && battMv < LOW_SENSOR_BATTERY_MV) {
+        issues.push({ type: 'low_battery', title: 'Tank sensor battery low', detail: `Sensor battery is ${(battMv / 1000).toFixed(2)} V (low-battery alert below 3.4 V).`, at: updatedAt });
+      }
+      if (state.ota?.status === 'failed') {
+        issues.push({ type: 'ota_failed', title: 'Firmware update failed', detail: state.ota.error ? `Update problem: ${String(state.ota.error).replaceAll('_', ' ')}.` : 'The latest firmware update failed.', at: updatedAt || null });
+      }
+      for (const event of Object.values(events)) {
+        if (!event || !Number.isFinite(event.at) || now - event.at > 7 * 86400000) continue;
+        if (event.type === 'leak_suspected') {
+          issues.push({ type: 'leak_suspected', title: 'Possible leak detected', detail: `The tank level dropped ${Number(event.dropPct) || 0}% overnight while the pump was off.`, at: event.at, recent: true });
+        } else if (event.type === 'pump_slow') {
+          issues.push({ type: 'pump_slow', title: 'Pump filling slower than usual', detail: `Recent fills were ${Number(event.slowerPct) || 0}% slower than normal.`, at: event.at, recent: true });
+        }
+      }
+      return {
+        id,
+        name: typeof info.name === 'string' && info.name ? info.name : 'Unclaimed controller',
+        claimed: typeof info.ownerUid === 'string' && info.ownerUid.length > 0,
+        tankLitres: Number.isFinite(info.tankLitres) ? info.tankLitres : null,
+        firmware: state.fw || info.fw || 'Unknown',
+        online,
+        updatedAt,
+        levelPct: Number.isFinite(state.levelPct) ? state.levelPct : null,
+        nodeOnline: state.nodeOnline === true,
+        nodeBattMv: battMv || null,
+        motorOn: state.motorOn === true,
+        fault: state.fault && state.fault !== 'none' ? state.fault : null,
+        issues,
+      };
+    }));
+    result.push(...batch);
+  }
+  return result;
+}
+
+function validDeviceId(id) {
+  return /^[A-Za-z0-9_-]{1,64}$/.test(id);
+}
+
+function validControllerId(id) {
+  return /^AQS-[0-9A-F]{6}$/.test(id);
+}
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  try {
+    if (req.method === 'GET' && url.pathname === '/') {
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'content-security-policy':
+          "default-src 'self'; connect-src 'self' https://identitytoolkit.googleapis.com; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:",
+        'x-content-type-options': 'nosniff',
+      });
+      res.end(dashboardHtml);
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/config') {
+      json(res, 200, { apiKey });
+      return;
+    }
+    const logsMatch = url.pathname.match(/^\/api\/devices\/([^/]+)\/logs$/);
+    if (req.method === 'GET' && logsMatch) {
+      if (!(await requireAdmin(req, res))) return;
+      const [, deviceId] = logsMatch;
+      if (!validDeviceId(deviceId)) {
+        json(res, 400, { error: 'Invalid controller ID.' });
+        return;
+      }
+      const [events, levels, commands, info] = await Promise.all([
+        db.ref(`devices/${deviceId}/events`).get(),
+        db.ref(`devices/${deviceId}/levels`).get(),
+        db.ref(`devices/${deviceId}/commands`).get(),
+        db.ref(`devices/${deviceId}/info`).get(),
+      ]);
+      const eventData = events.val() ?? {};
+      const tankLitres = Number(info.val()?.tankLitres) || null;
+      json(res, 200, {
+        deviceId,
+        tankLitres,
+        events: eventData,
+        levels: levels.val() ?? {},
+        commands: commands.val() ?? {},
+        waterAnalytics: waterAnalytics(eventData, tankLitres, Date.now()),
+        loadedAt: Date.now(),
+      });
+      return;
+    }
+    const liveMatch = url.pathname.match(/^\/api\/devices\/([^/]+)\/live$/);
+    if (req.method === 'GET' && liveMatch) {
+      if (!(await requireAdmin(req, res))) return;
+    const [, deviceId] = liveMatch;
+      if (!validDeviceId(deviceId)) {
+        json(res, 400, { error: 'Invalid controller ID.' });
+        return;
+      }
+      const stateRef = db.ref(`devices/${deviceId}/state`);
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      });
+      res.write('retry: 5000\n\n');
+      const sendState = (snapshot) => {
+        const state = snapshot.val() ?? {};
+        const updatedAt = Number(state.updatedAt) || 0;
+        res.write(`data: ${JSON.stringify({
+          levelPct: Number.isFinite(state.levelPct) ? state.levelPct : null,
+          updatedAt,
+          online: updatedAt > 0 && Date.now() - updatedAt <= OFFLINE_AFTER_MS,
+          nodeOnline: state.nodeOnline === true,
+          motorOn: state.motorOn === true,
+          fault: state.fault && state.fault !== 'none' ? state.fault : null,
+        })}\n\n`);
+      };
+      const onError = () => res.end();
+      stateRef.on('value', sendState, onError);
+      res.on('close', () => stateRef.off('value', sendState));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/status') {
+      if (!(await requireAdmin(req, res))) return;
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      });
+      res.write('retry: 5000\n\n');
+      fleetClients.add(res);
+      for (const [id, state] of fleetStateCache) {
+        writeFleetEvent(res, fleetStatus(id, state));
+      }
+      const heartbeat = setInterval(() => {
+        if (!res.destroyed && !res.writableEnded) res.write(': keep-alive\n\n');
+      }, 25_000);
+      res.on('close', () => {
+        clearInterval(heartbeat);
+        fleetClients.delete(res);
+      });
+      return;
+    }
+    const deleteLogsMatch = url.pathname.match(
+      /^\/api\/devices\/([^/]+)\/logs\/(events|levels)$/,
+    );
+    if (req.method === 'DELETE' && deleteLogsMatch) {
+      if (!(await requireAdmin(req, res))) return;
+      const [, deviceId, logType] = deleteLogsMatch;
+      if (!validDeviceId(deviceId)) {
+        json(res, 400, { error: 'Invalid controller ID.' });
+        return;
+      }
+      const body = await readJson(req);
+      if (body.confirm !== deviceId) {
+        json(res, 400, { error: 'Confirmation must match the controller ID.' });
+        return;
+      }
+      await db.ref(`devices/${deviceId}/${logType}`).remove();
+      json(res, 200, { deleted: true, deviceId, logType });
+      return;
+    }
+    const deleteControllerMatch = url.pathname.match(/^\/api\/devices\/([^/]+)$/);
+    if (req.method === 'DELETE' && deleteControllerMatch) {
+      if (!(await requireAdmin(req, res))) return;
+      const [, deviceId] = deleteControllerMatch;
+      if (!validControllerId(deviceId)) {
+        json(res, 400, { error: 'Invalid controller ID.' });
+        return;
+      }
+      const body = await readJson(req);
+      if (body.confirm !== deviceId || body.permanent !== true) {
+        json(res, 400, { error: 'Type the controller ID and confirm permanent removal.' });
+        return;
+      }
+
+      const deviceSnap = await db.ref(`devices/${deviceId}`).get();
+      const ownerUid = deviceSnap.child('info/ownerUid').val();
+      const authUid = `device_${deviceId}`;
+
+      // Delete only the controller's dedicated login, never the owner's human account.
+      try {
+        await auth.deleteUser(authUid);
+      } catch (error) {
+        if (error.code !== 'auth/user-not-found') throw error;
+      }
+
+      // The tombstone blocks a stale controller token from recreating data if it is still powered on.
+      const updates = {
+        [`retiredControllers/${deviceId}`]: true,
+        [`devices/${deviceId}`]: null,
+        [`claimCodes/${deviceId}`]: null,
+        [`notificationState/deviceOffline/${deviceId}`]: null,
+      };
+      if (typeof ownerUid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(ownerUid)) {
+        updates[`users/${ownerUid}/devices/${deviceId}`] = null;
+      }
+      await db.ref().update(updates);
+      removeFleetStateSubscription(deviceId);
+      json(res, 200, {
+        deleted: true,
+        deviceId,
+        deviceLoginRemoved: true,
+        ownerAccountDeleted: false,
+      });
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/devices') {
+      if (!(await requireAdmin(req, res))) return;
+      const [devices, release] = await Promise.all([
+        loadDevices(),
+        db.ref('firmware/controller').get(),
+      ]);
+      json(res, 200, { devices, release: release.val() ?? null, serverTime: Date.now() });
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    json(res, 404, { error: 'Not found' });
+  } catch (error) {
+    console.error('Dashboard request failed:', error);
+    json(res, 500, { error: 'Could not load controller data. Try again shortly.' });
+  }
+});
+
+const port = Number(process.env.PORT) || 4173;
+void syncFleetStateSubscriptions();
+setInterval(() => void syncFleetStateSubscriptions(), 30_000);
+setInterval(refreshFleetOnlineTransitions, 5_000);
+server.listen(port, '0.0.0.0', () => {
+  console.log(`AquaSense admin dashboard listening on port ${port}`);
+});

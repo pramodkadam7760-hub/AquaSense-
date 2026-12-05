@@ -207,11 +207,23 @@ static void apiInfo() {
 
 // The controller scans (it only sees 2.4 GHz networks, the ones it can join). The first call starts
 // a scan and answers {scanning:true}; the app asks again until the list comes back.
+static bool scanPausedHome = false;   // rejoining the saved Wi-Fi is paused for a search
+
 static void apiScan() {
   if (!apiAllowed()) return;
   JsonDocument doc;
   int n = WiFi.scanComplete();
-  if (n == WIFI_SCAN_FAILED) WiFi.scanNetworks(true, false);
+  if (n == WIFI_SCAN_FAILED) {
+    // A saved home Wi-Fi that is out of range (controller moved, router changed) keeps the radio
+    // busy rejoining it, and the ESP32 then refuses to search: pause that while searching.
+    // (1.8.1 fix: the app showed "No networks found" and "The controller did not answer".)
+    if (WiFi.status() != WL_CONNECTED && !wifiDeadline) {
+      WiFi.disconnect(false, false);
+      scanPausedHome = true;
+    }
+    WiFi.scanNetworks(true, false);
+    n = WiFi.scanComplete();
+  }
   if (n < 0) { doc["scanning"] = true; apiSend(200, doc); return; }
   std::vector<int> order;
   for (int i = 0; i < n; i++) order.push_back(i);
@@ -232,6 +244,10 @@ static void apiScan() {
   }
   WiFi.scanDelete();
   apiSend(200, doc);
+  // The list is out: try the saved Wi-Fi again (unless the app is testing a new one)
+  if (scanPausedHome && !wifiDeadline && savedNetwork.ssid[0] && WiFi.status() != WL_CONNECTED)
+    WiFi.begin(savedNetwork.ssid, savedNetwork.password);
+  scanPausedHome = false;
 }
 
 static void apiWifiPost() {
@@ -368,6 +384,48 @@ static void startPhoneSetup() {
   LOG("[SETUP] Hotspot AquaSense-%s available for 15 minutes", label.id + 4);
 }
 
+// Serial `wifi` (1.8.2): set the home Wi-Fi over the USB cable when the phone setup can't be used.
+//   wifi                     saved network, connection, last test
+//   wifi scan                networks the controller can see (2.4 GHz only)
+//   wifi <name>|<password>   the same 25 s test as the app; saved only if it connects
+// handleCommand() passes the text as typed (Wi-Fi names and passwords keep their capitals).
+static void wifiCommand(const String& rest) {
+  if (!rest.length() || rest.equalsIgnoreCase("status")) {
+    bool on = WiFi.status() == WL_CONNECTED;
+    Serial.printf(" Saved Wi-Fi : %s\n", savedNetwork.ssid[0] ? savedNetwork.ssid : "(none)");
+    Serial.printf(" Status      : %s", on ? "connected" : "not connected");
+    if (on) Serial.printf("  to '%s'  IP %s  signal %d dBm", WiFi.SSID().c_str(),
+                          WiFi.localIP().toString().c_str(), WiFi.RSSI());
+    Serial.printf("\n Last test   : %s - %s\n", wifiResult, wifiMessage);
+    return;
+  }
+  if (rest.equalsIgnoreCase("scan")) {
+    // rejoining an out-of-range saved Wi-Fi blocks the search: pause it, as apiScan() does
+    if (WiFi.status() != WL_CONNECTED && !wifiDeadline) WiFi.disconnect(false, false);
+    WiFi.scanDelete();
+    esp_task_wdt_reset();
+    int n = WiFi.scanNetworks(false, false);           // 2-4 s, well inside the watchdog time
+    esp_task_wdt_reset();
+    if (n < 0) {
+      LOG("[WIFI] Search failed (%d) - try again", n);
+    } else {
+      LOG("[WIFI] %d network(s) (2.4 GHz):", n);
+      for (int i = 0; i < n; i++)
+        Serial.printf("   %-32s %4d dBm  channel %2d%s\n", WiFi.SSID(i).c_str(), WiFi.RSSI(i),
+                      WiFi.channel(i), WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "  (open)" : "");
+    }
+    WiFi.scanDelete();
+    if (WiFi.status() != WL_CONNECTED && !wifiDeadline && savedNetwork.ssid[0])
+      WiFi.begin(savedNetwork.ssid, savedNetwork.password);
+    return;
+  }
+  int bar = rest.lastIndexOf('|');
+  if (bar < 0) { LOG("[WIFI] Use: wifi | wifi scan | wifi <name>|<password>"); return; }
+  const char* err = beginWifiTest(rest.substring(0, bar), rest.substring(bar + 1));
+  if (err) LOG("[WIFI] %s", err);
+  else LOG("[WIFI] Testing '%s' for up to 25 s...", pendingNetwork.ssid);
+}
+
 static void servicePhoneSetup() {
   if (wifiDeadline) {
     if (WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress() &&
@@ -376,6 +434,7 @@ static void servicePhoneSetup() {
         savedNetwork = pendingNetwork;
         wifiMessage = "Connected to home Wi-Fi.";
         wifiResult = "connected";
+        LOG("[WIFI] Connected to '%s' (signal %d dBm) - saved", savedNetwork.ssid, WiFi.RSSI());
       } else {
         WiFi.disconnect();
         if (savedNetwork.ssid[0]) WiFi.begin(savedNetwork.ssid, savedNetwork.password);
@@ -391,6 +450,7 @@ static void servicePhoneSetup() {
       pendingNetwork = {};
       wifiMessage = "Could not connect. Check the Wi-Fi name and password and try again.";
       wifiResult = "failed";
+      LOG("[WIFI] Could not connect - check the Wi-Fi name and password (2.4 GHz only)");
     }
   }
   if (!setupAp) return;

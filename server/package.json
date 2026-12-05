@@ -6,9 +6,13 @@
     "node": ">=22"
   },
   "scripts": {
-    "start": "node worker.mjs"
+    "start": "node worker.mjs",
+    "dashboard": "node admin-dashboard.mjs",
+    "set-admin": "node set-admin.mjs",
+    "test": "node --test"
   },
   "dependencies": {
-    "firebase-admin": "^13.4.0"
+    "firebase-admin": "^13.4.0",
+    "google-auth-library": "^11.3.4"
   }
 }

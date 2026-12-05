@@ -100,7 +100,7 @@
 // ============================================================================
 //  FIXED PRODUCT CONSTANTS
 // ============================================================================
-#define FW_VERSION              "1.8.0"
+#define FW_VERSION              "1.8.3"
 #define SENSOR_BLIND_ZONE_CM    20.0f     // AJ-SR04M cannot see closer than this
 #define START_CONFIRM_COUNT     2         // consecutive low readings before start
 #define STOP_CONFIRM_COUNT      2         // consecutive full readings before stop
@@ -165,7 +165,8 @@ struct ConfigV1 {
   uint8_t  commissioned;
 };
 
-const uint16_t CONFIG_MAGIC    = 0xA51F;  // v1.1.0 (autoRefill)
+const uint16_t CONFIG_MAGIC    = 0xA520;  // v1.8.3 (60 s sensor-offline timeout)
+const uint16_t CONFIG_MAGIC_V2 = 0xA51F;  // v1.1.0 - v1.8.2
 const uint16_t CONFIG_MAGIC_V1 = 0xA51E;  // v1.0.2 - v1.0.6
 const Config DEFAULT_CONFIG = {
   CONFIG_MAGIC,
@@ -176,7 +177,7 @@ const Config DEFAULT_CONFIG = {
   180,     // minOffSec   (3 min)
   30,      // maxRunMin   (set to ~1.5x your measured full-fill time)
   60,      // linkTimeoutSec
-  900,     // nodeOfflineSec (15 min)
+  60,      // nodeOfflineSec (1 min)
   60,      // restoreDelaySec
   5,       // noRiseMin
   3,       // noRisePct
@@ -385,6 +386,14 @@ void loadConfig() {
       LOG("[CONFIG] Loaded from flash");
       return;
     }
+    if (tmp.magic == CONFIG_MAGIC_V2 && validateConfig(tmp, err)) {
+      tmp.magic = CONFIG_MAGIC;
+      tmp.nodeOfflineSec = 60;
+      cfg = tmp;
+      saveConfig();
+      LOG("[CONFIG] Migrated sensor-offline timeout to 60 s");
+      return;
+    }
   } else if (len == sizeof(ConfigV1)) {         // settings from v1.0.x: keep them
     ConfigV1 old;
     prefs.getBytes("cfg", &old, sizeof(old));
@@ -394,7 +403,7 @@ void loadConfig() {
       tmp.startPct = old.startPct;       tmp.stopPct = old.stopPct;
       tmp.minOffSec = old.minOffSec;     tmp.maxRunMin = old.maxRunMin;
       tmp.linkTimeoutSec = old.linkTimeoutSec;
-      tmp.nodeOfflineSec = old.nodeOfflineSec;
+      tmp.nodeOfflineSec = 60;
       tmp.restoreDelaySec = old.restoreDelaySec;
       tmp.noRiseMin = old.noRiseMin;     tmp.noRisePct = old.noRisePct;
       tmp.nodeId = old.nodeId;           tmp.commissioned = old.commissioned;
@@ -965,6 +974,8 @@ void printHelp() {
     "  status | config | log  live status / settings / last 30 events\n"
     "  schedules | clock      fill times from the app / the controller's clock (IST)\n"
     "  insights               night leak check and pump speed learning\n"
+    "  wifi | wifi scan       home Wi-Fi status / networks the controller can see\n"
+    "  wifi <name>|<password> connect to home Wi-Fi over USB (saved if it works)\n"
     "  set full <cm>          distance sensor->water when tank FULL\n"
     "  set empty <cm>         distance sensor->water when tank EMPTY\n"
     "  set start <pct>        motor starts at or below this level\n"
@@ -1316,6 +1327,14 @@ void factoryReset(const char* from) {
 
 void handleCommand(String line) {
   line.trim();
+  // `wifi ...` keeps its capitals (Wi-Fi names and passwords are case-sensitive)
+  if (line.length() >= 4 && line.substring(0, 4).equalsIgnoreCase("wifi") &&
+      (line.length() == 4 || line[4] == ' ')) {
+    String rest = line.substring(4);
+    rest.trim();
+    wifiCommand(rest);
+    return;
+  }
   line.toLowerCase();
   if (line.length() == 0) return;
 

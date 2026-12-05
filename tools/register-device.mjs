@@ -67,6 +67,15 @@ const cli = (...a) =>
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 const firstLine = (e) => String(e?.stderr || e?.message || e).split('\n')[0];
+let retired;
+try {
+  retired = JSON.parse(cli('database:get', `/retiredControllers/${id}`) || 'null');
+} catch (e) {
+  fail(`Could not verify whether ${id} is retired: ${firstLine(e)}`);
+}
+if (retired === true) {
+  fail(`${id} was permanently retired. Register a new controller ID instead.`);
+}
 
 const dir = mkdtempSync(join(tmpdir(), 'aqs-register-'));
 try {

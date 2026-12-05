@@ -42,3 +42,77 @@ notifications on Android.
 The worker sends English, Hindi, or Kannada alert copy based on
 `/users/{uid}/notificationLocale`. Review and refine translations in Phase 7. Protect the service
 account and never put it in app code or commit it.
+
+## Private controller admin dashboard
+
+The browser dashboard is a separate process from the push worker. It lists every controller, marks a
+controller offline after 60 seconds without a state update, shows its current firmware and active
+fault, and compares firmware against `/firmware/controller`. It refreshes every 30 seconds and reads
+each controller's `info`, `state`, and latest 20 events for the fleet view (not full history). An admin can open a controller
+to inspect its complete stored events, hourly tank-level history, and retained command records, or
+download those records as JSON. The current tank level is shown separately and streams directly from
+the controller's latest Firebase state; the levels tab is explicitly labeled as hourly history, so
+an old 100% historical sample is not mistaken for the current level. If the sensor is not reporting
+or the controller state is stale, the detail view labels the value as the last known reading.
+
+The fleet also shows a “Issues to check” panel for offline controllers, sensor connection/reading
+faults, low sensor batteries (below the firmware's 3.4 V threshold), pump/control faults, failed
+firmware updates, and recent leak/slow-pump alerts. Device details estimate seven-day water use from
+completed fill level rises multiplied by the configured tank capacity, and show fills, daily bars,
+and pump runtime. These are estimates—not meter readings—and are calculated from Firebase records,
+so the customer's phone app does not need to stay open.
+
+The device log view includes a Sensor tab for tank-sensor disconnect/reconnect, low-battery, and
+sensor/link-fault events recorded by the controller. Controller firmware 1.8.3 changes the
+`nodeOfflineSec` timeout to 60 seconds and migrates the saved timeout on update; the dashboard shows
+the latest controller-reported sensor state and does not infer a disconnect directly from the last
+tank-level value.
+
+The log view pages through records 100 at a time. Its delete actions remove only that controller's
+stored `/events` or `/levels` history; they do not remove the controller, owner, settings, schedules,
+or commands. Deletion requires typing the controller ID and a second confirmation. Controllers
+continue logging after a deletion, so new records will appear again.
+
+The fleet view also has a separate permanent **Delete controller** action. It requires typing the
+exact controller ID and a second confirmation, then removes that controller's database tree, claim
+code, owner-device link, and offline marker, and deletes only its `device_<ID>` Firebase Auth login.
+The human owner's Firebase Auth account is kept. The controller ID is retired (use a new ID for a
+replacement). A private retired-controller marker and database rules prevent an already-issued
+device token from recreating the controller's data.
+
+### One-time setup
+
+1. Enable **Email/Password** in Firebase Authentication and create an account for each dashboard
+   admin. Do not use a shared customer account.
+2. Grant the admin custom claim to each authorized Firebase Auth UID:
+
+   ```sh
+   cd server
+   GOOGLE_APPLICATION_CREDENTIALS="$HOME/.config/aquasense/firebase-admin.json" \
+   npm run set-admin -- <firebase-user-uid>
+   ```
+
+   Revoke access with `npm run set-admin -- <firebase-user-uid> revoke`. The tool preserves other
+   custom claims. The user must sign out and back in after a claim change.
+
+### Run the dashboard
+
+Use the service account from the worker setup. By default the dashboard reads the Firebase URL and
+client API key from `firebase/dev/google-services.json`. Set `APP_ENV=production` to use the
+production Firebase project instead. You can override either config value with environment variables.
+The service-account file must stay outside the repository.
+
+```sh
+cd server
+export GOOGLE_APPLICATION_CREDENTIALS="$HOME/.config/aquasense/firebase-admin.json"
+npm run dashboard
+```
+
+Open `http://localhost:4173`. For a hosted deployment on an existing VPS, run the dashboard as its
+own managed process alongside (not instead of) the push worker. Put it behind the VPS's HTTPS reverse
+proxy/domain, keep the service account and environment variables in the host's secret manager, and
+do not expose it publicly without admin sign-in. Use a dedicated Firebase Auth account with a strong
+password.
+
+For production, use a service account from the production Firebase project and start with
+`APP_ENV=production npm run dashboard`.
