@@ -428,7 +428,12 @@
     "dayLine": "{{min}} pumped · {{n}} fills",
     "noLevelData": "No level readings this day",
     "levelChartA11y": "Tank level on {{day}}, {{n}} readings",
-    "emptyDay": "Nothing on this day"
+    "emptyDay": "Nothing on this day",
+    "clear": "Clear history",
+    "clearTitle": "Clear Water Analytics?",
+    "clearBody": "All saved fills, usage data and alerts for this tank will be deleted. New activity will still be recorded.",
+    "clearConfirm": "Clear",
+    "clearDone": "Water analytics cleared"
   },
   "settings": {
     "device": "Device",

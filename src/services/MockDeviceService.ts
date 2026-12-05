@@ -42,6 +42,7 @@ import { ServiceError, type DeviceService, type Unsubscribe } from './DeviceServ
 import { MOCK_UID } from './MockAuthService';
 import {
   applyCommand,
+  clearEvents as clearSimEvents,
   createWorld,
   factoryReset,
   forceFault,
@@ -450,6 +451,13 @@ export class MockDeviceService implements DeviceService, MockDebugApi {
     );
     this.flush(w);
     this.persist();
+  }
+
+  async clearEvents(deviceId: string): Promise<void> {
+    await delay(300);
+    const w = this.world(deviceId);
+    clearSimEvents(w);
+    this.flush(w);
   }
 
   /** The simulator has no firmware releases. */

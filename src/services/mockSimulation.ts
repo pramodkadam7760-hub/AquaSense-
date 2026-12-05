@@ -556,6 +556,12 @@ export function writeSchedules(w: SimWorld, schedules: Schedule[]): void {
   w.versions.schedules += 1;
 }
 
+export function clearEvents(w: SimWorld): void {
+  w.events = [];
+  w.pendingEvents = [];
+  w.versions.events += 1;
+}
+
 export function writeInfo(w: SimWorld, patch: DeviceInfoPatch): void {
   w.info = { ...w.info, ...patch };
   w.versions.info += 1;

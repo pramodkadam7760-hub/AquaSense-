@@ -47,6 +47,7 @@ export interface DeviceService {
   setConfig(deviceId: string, patch: Partial<DeviceConfig>): Promise<void>; // validated first
   saveSchedule(deviceId: string, schedule: ScheduleInput, id?: string): Promise<string>;
   deleteSchedule(deviceId: string, id: string): Promise<void>;
+  clearEvents(deviceId: string): Promise<void>;
   sendCommand(deviceId: string, cmd: CommandName): Promise<CommandResult>; // waits for controller
   /** First-time tank setup: the controller checks it, saves it and only then allows the pump. */
   activateSetup(deviceId: string, setup: TankSetup): Promise<CommandResult>;

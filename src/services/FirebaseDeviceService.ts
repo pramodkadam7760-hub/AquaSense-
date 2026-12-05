@@ -383,6 +383,15 @@ export class FirebaseDeviceService implements DeviceService {
     }
   }
 
+  async clearEvents(deviceId: string): Promise<void> {
+    if (!this.online) throw new ServiceError('network');
+    try {
+      await remove(ref(firebase.db, dev(deviceId, 'events')));
+    } catch (e) {
+      throw dbError(e);
+    }
+  }
+
   /**
    * Writes a pending command and waits for the controller's answer (spec 6.3). When this phone
    * is offline nothing is written: a queued command could otherwise reach the controller

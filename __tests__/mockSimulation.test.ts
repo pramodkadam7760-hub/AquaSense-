@@ -1,6 +1,7 @@
 import { istParts } from '@/lib/time';
 import {
   applyCommand,
+  clearEvents,
   createWorld,
   factoryReset,
   forceFault,
@@ -369,5 +370,16 @@ describe('factory reset from the app', () => {
     expect(w.live.motorOn).toBe(false);
     expect(w.live.setupDone).toBe(false);
     expect(w.live.mode).toBe('STARTUP_DELAY');
+  });
+
+  it('clearEvents removes stored and pending events and bumps the events version', () => {
+    const w = world(10);
+    run(w, T0, 60_000);
+    expect(w.events.length).toBeGreaterThan(0);
+    const before = w.versions.events;
+    clearEvents(w);
+    expect(w.events).toEqual([]);
+    expect(w.pendingEvents).toEqual([]);
+    expect(w.versions.events).toBe(before + 1);
   });
 });

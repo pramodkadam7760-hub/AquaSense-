@@ -8,10 +8,11 @@ import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { DateBubbles } from '@/components/DateBubbles';
 import { EventRow, FillRow } from '@/components/EventRow';
 import { LevelChart } from '@/components/LevelChart';
-import { Screen, TabHeader } from '@/components/Screen';
+import { HeaderButton, Screen, TabHeader } from '@/components/Screen';
 import { GlassCard } from '@/components/liquid/GlassCard';
 import { IconTile, Muted, Pill, Segmented } from '@/components/ui';
 import { useDeviceConfig } from '@/hooks/useDeviceConfig';
@@ -31,6 +32,8 @@ import { levelBand } from '@/lib/level';
 import { dayCompact, dayShort } from '@/lib/scheduleText';
 import { formatDateTimeIst, formatDayIst, istParts } from '@/lib/time';
 import { formatLitres, formatRupees, usagePeriod } from '@/lib/usage';
+import { errorCode } from '@/services';
+import { showToast } from '@/store/toastStore';
 import { font, useTheme } from '@/theme';
 
 type Filter = 'all' | 'fills' | 'alerts';
@@ -47,10 +50,26 @@ export default function HistoryScreen() {
   const { deviceId, info } = useSelectedDevice();
   const { state } = useDeviceState(deviceId);
   const { config } = useDeviceConfig(deviceId);
-  const { events } = useEvents(deviceId);
+  const { events, clear } = useEvents(deviceId);
   const todayKey = istParts(now).dateKey;
   const [selectedDay, setSelectedDay] = useState<string>(todayKey);
   const [filter, setFilter] = useState<Filter>('all');
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
+
+  const onClear = async () => {
+    setConfirmClear(false);
+    if (clearing) return;
+    setClearing(true);
+    try {
+      await clear();
+      showToast(t('history.clearDone'), 'success');
+    } catch (e) {
+      showToast(t(`errors.${errorCode(e)}`), 'error');
+    } finally {
+      setClearing(false);
+    }
+  };
 
   const days = useMemo(() => runMinutesByDay(events, now), [events, now]);
   const summary = useMemo(() => weekSummary(events, now), [events, now]);
@@ -89,7 +108,23 @@ export default function HistoryScreen() {
   const low = level != null && levelBand(level, startPct, stopPct) === 'low';
 
   return (
-    <Screen water header={<TabHeader title={t('history.title')} />}>
+    <Screen
+      water
+      header={
+        <TabHeader
+          title={t('history.title')}
+          right={
+            deviceId && events.length > 0 ? (
+              <HeaderButton
+                icon="trash-can-outline"
+                label={t('history.clear')}
+                onPress={() => !clearing && setConfirmClear(true)}
+              />
+            ) : undefined
+          }
+        />
+      }
+    >
       <GlassCard frost radius={30} style={styles.levelCard} enter={0}>
         <View
           style={styles.flex}
@@ -218,6 +253,16 @@ export default function HistoryScreen() {
           </Animated.View>
         ))
       )}
+
+      <ConfirmSheet
+        visible={confirmClear}
+        title={t('history.clearTitle')}
+        message={t('history.clearBody')}
+        confirmLabel={t('history.clearConfirm')}
+        variant="danger"
+        onCancel={() => setConfirmClear(false)}
+        onConfirm={() => void onClear()}
+      />
     </Screen>
   );
 }
