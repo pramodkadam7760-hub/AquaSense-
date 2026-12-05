@@ -1,5 +1,6 @@
 import { applicationDefault, initializeApp } from 'firebase-admin/app';
 import { getDatabase } from 'firebase-admin/database';
+import { GoogleAuth } from 'google-auth-library';
 
 const databaseURL = process.env.FIREBASE_DATABASE_URL;
 if (!databaseURL) throw new Error('FIREBASE_DATABASE_URL is required');
@@ -10,14 +11,21 @@ initializeApp({
 });
 
 const db = getDatabase();
+const googleAuth = new GoogleAuth({
+  scopes: [
+    'https://www.googleapis.com/auth/userinfo.email',
+    'https://www.googleapis.com/auth/firebase.database',
+  ],
+});
 const STARTED_AT = Date.now();
 // Controllers 1.6.0+ send tank full / scheduled fill / fault / battery alerts themselves
 // (firmware/controller/notify.h). Only set EVENT_ALERTS=true for older controllers, or every
 // alert arrives twice. The "controller offline" alert below always runs: only a server can send it.
 const EVENT_ALERTS = process.env.EVENT_ALERTS === 'true';
-const OFFLINE_AFTER_MS = 15 * 60 * 1000;
-const OFFLINE_CHECK_MS = 5 * 60 * 1000;
+const OFFLINE_AFTER_MS = 90 * 1000;
+const OFFLINE_CHECK_MS = 20 * 1000;
 const seenEventIds = new Set();
+let offlineScanRunning = false;
 
 const DEFAULT_PREFS = {
   tankFull: true,
@@ -147,9 +155,9 @@ async function sendExpoMessages(messages) {
 }
 
 async function sendToOwner(deviceId, event, { offline = false } = {}) {
-  const deviceSnapshot = await db.ref(`devices/${deviceId}`).once('value');
-  const device = deviceSnapshot.val();
-  const uid = device?.info?.ownerUid;
+  const infoSnapshot = await db.ref(`devices/${deviceId}/info`).once('value');
+  const info = infoSnapshot.val();
+  const uid = info?.ownerUid;
   if (!uid) return false;
 
   const userSnapshot = await db.ref(`users/${uid}`).once('value');
@@ -159,10 +167,10 @@ async function sendToOwner(deviceId, event, { offline = false } = {}) {
   const notification = offline
     ? {
         pref: 'deviceOffline',
-        title: copy.offlineTitle(device.info?.name || deviceId),
+        title: copy.offlineTitle(info?.name || deviceId),
         body: copy.offlineBody,
       }
-    : notificationFor(event, device.info?.name || deviceId, copy);
+    : notificationFor(event, info?.name || deviceId, copy);
   if (!notification || !prefs[notification.pref]) return false;
 
   const messages = Object.values(user.pushTokens ?? {})
@@ -201,19 +209,38 @@ function watchDevice(deviceId) {
 
 if (EVENT_ALERTS) db.ref('devices').on('child_added', (snapshot) => watchDevice(snapshot.key));
 
+async function listDeviceIds() {
+  const client = await googleAuth.getClient();
+  const accessToken = await client.getAccessToken();
+  if (!accessToken.token) throw new Error('Could not get a Firebase admin access token');
+  const response = await fetch(`${databaseURL.replace(/\/+$/, '')}/devices.json?shallow=true`, {
+    headers: { authorization: `Bearer ${accessToken.token}` },
+  });
+  if (!response.ok) throw new Error(`Could not list controller IDs (HTTP ${response.status})`);
+  const value = await response.json();
+  return value && typeof value === 'object' ? Object.keys(value) : [];
+}
+
 async function checkOfflineDevices() {
-  const snapshot = await db.ref('devices').once('value');
-  const now = Date.now();
-  for (const [deviceId, device] of Object.entries(snapshot.val() ?? {})) {
-    const updatedAt = device?.state?.updatedAt;
-    const marker = db.ref(`notificationState/deviceOffline/${deviceId}`);
-    if (!Number.isFinite(updatedAt) || now - updatedAt <= OFFLINE_AFTER_MS) {
-      await marker.remove();
-      continue;
+  if (offlineScanRunning) return;
+  offlineScanRunning = true;
+  try {
+    const deviceIds = await listDeviceIds();
+    const now = Date.now();
+    for (const deviceId of deviceIds) {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(deviceId)) continue;
+      const updatedAt = (await db.ref(`devices/${deviceId}/state/updatedAt`).once('value')).val();
+      const marker = db.ref(`notificationState/deviceOffline/${deviceId}`);
+      if (!Number.isFinite(updatedAt) || now - updatedAt <= OFFLINE_AFTER_MS) {
+        await marker.remove();
+        continue;
+      }
+      if ((await marker.once('value')).exists()) continue;
+      const sent = await sendToOwner(deviceId, null, { offline: true });
+      if (sent) await marker.set(true);
     }
-    if ((await marker.once('value')).exists()) continue;
-    const sent = await sendToOwner(deviceId, null, { offline: true });
-    if (sent) await marker.set(true);
+  } finally {
+    offlineScanRunning = false;
   }
 }
 

@@ -2,7 +2,7 @@
 
 This small Node worker replaces Cloud Functions so the project can stay on Firebase Spark. It watches
 Realtime Database device events, checks the owner's saved preferences, and sends Expo push messages.
-It also checks controller `state.updatedAt` every five minutes and sends one offline alert per offline
+It also checks controller `state.updatedAt` every 20 seconds and sends one offline alert per offline
 period.
 
 ## Run locally
@@ -33,7 +33,7 @@ Set `EVENT_ALERTS=true` only while older controllers are in use, or those alerts
 - `motor_on` with `startReason: schedule`
 - `fault_raised`
 - `node_battery_low`
-- controller offline for over 15 minutes (poll every 5 minutes)
+- controller offline for over 90 seconds (poll every 20 seconds)
 
 Expo credentials (Android FCM v1 and Apple APNs) must be configured for the EAS project before remote
 push delivery can work. Build and install a development build; Expo Go does not support remote push
