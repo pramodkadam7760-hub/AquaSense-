@@ -45,6 +45,7 @@ import { useHeaderGradient } from '@/hooks/useHeaderGradient';
 import { useLevelLog } from '@/hooks/useLevelLog';
 import { useNow } from '@/hooks/useNow';
 import { useSchedules } from '@/hooks/useSchedules';
+import { useAppStore } from '@/store/appStore';
 import { DEFAULT_CONFIG } from '@/lib/defaults';
 import { formatAgo } from '@/lib/format';
 import { forecastLevelTime, hourlyUseRates } from '@/lib/insights';
@@ -120,14 +121,15 @@ export default function HomeScreen() {
   const level = state?.levelPct ?? null;
   const motorOn = !!state?.motorOn && !offline;
 
+  const pendingJoin = useAppStore((s) => s.pendingJoin);
   // L4: a user with no devices goes straight to Add device (once per session).
   const redirected = useRef(false);
   useEffect(() => {
-    if (!loading && devices.length === 0 && !redirected.current) {
+    if (!loading && devices.length === 0 && !redirected.current && !pendingJoin) {
       redirected.current = true;
       router.push('/add-device');
     }
-  }, [loading, devices.length]);
+  }, [loading, devices.length, pendingJoin]);
 
   if (loading) {
     return (

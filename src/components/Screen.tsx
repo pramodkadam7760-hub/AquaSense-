@@ -31,6 +31,7 @@ export function Screen({
   contentStyle,
   water,
   blueTop,
+  offlineBanner = true,
 }: {
   children: ReactNode;
   scroll?: boolean;
@@ -43,6 +44,7 @@ export function Screen({
   water?: boolean;
   /** Height of a Blom-style blue band behind the top of the page (login, about). */
   blueTop?: number;
+  offlineBanner?: boolean;
 }) {
   const { colors } = useTheme();
   const headerColors = useHeaderGradient();
@@ -70,19 +72,19 @@ export function Screen({
       <SafeAreaView edges={['top', 'left', 'right']} style={styles.flex}>
         {header}
         {scroll ? (
-          <ScrollView
+            <ScrollView
             contentContainerStyle={[styles.content, { paddingBottom: bottomPad }, contentStyle]}
             refreshControl={refreshControl}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
             scrollEnabled={scrollEnabled}
           >
-            <NoInternetBanner />
+            {offlineBanner && <NoInternetBanner />}
             {children}
           </ScrollView>
         ) : (
           <View style={[styles.flex, styles.content, { paddingBottom: bottomPad }, contentStyle]}>
-            <NoInternetBanner />
+            {offlineBanner && <NoInternetBanner />}
             {children}
           </View>
         )}

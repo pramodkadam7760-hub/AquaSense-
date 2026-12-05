@@ -71,7 +71,7 @@ export default function JoinSharedTankScreen() {
   }, [attempt, joinSharedDevice, parsed, selectDevice, t]);
 
   return (
-    <Screen header={<SubHeader title={t('share.joinTitle')} />}>
+    <Screen header={<SubHeader title={t('share.joinTitle')} />} offlineBanner={false}>
       <GlassCard style={styles.card}>
         {!parsed ? (
           <>

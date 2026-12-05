@@ -4,6 +4,7 @@
 import { onAuthStateChanged } from '@react-native-firebase/auth';
 import {
   get,
+  goOnline,
   limitToLast,
   onValue,
   orderByChild,
@@ -17,6 +18,7 @@ import {
   startAt,
   update,
 } from '@react-native-firebase/database';
+import { AppState } from 'react-native';
 
 import {
   CLAIM_CODE_RE,
@@ -100,11 +102,25 @@ export class FirebaseDeviceService implements DeviceService {
         waiters.forEach((resolve) => resolve());
       }
     });
+    AppState.addEventListener('change', (next) => {
+      if (next === 'active') {
+        try {
+          goOnline(firebase.db);
+        } catch {
+          // ignore if native module isn't ready
+        }
+      }
+    });
   }
 
   /** Wait briefly for `.info/connected` so cold-start deep links don't race the RTDB handshake. */
   private ensureOnline(timeoutMs = 6000): Promise<boolean> {
     if (this.online) return Promise.resolve(true);
+    try {
+      goOnline(firebase.db);
+    } catch {
+      // ignore if native module isn't ready
+    }
     return new Promise((resolve) => {
       const done = () => {
         clearTimeout(timer);
@@ -341,9 +357,14 @@ export class FirebaseDeviceService implements DeviceService {
     if (!DEVICE_ID_RE.test(id)) throw new ServiceError('invalid_device_id');
     const code = normalizeClaimCode(shareCode);
     if (!CLAIM_CODE_RE.test(code)) throw new ServiceError('invalid_code');
-    if (!(await this.ensureOnline())) throw new ServiceError('network');
     const user = firebase.auth.currentUser;
     if (!user) throw new ServiceError('unknown');
+
+    // Wait briefly for the RTDB WebSocket; if slow or blocked on this network, fall back to HTTPS REST.
+    if (!(await this.ensureOnline(2000))) {
+      await this.joinSharedDeviceViaRest(id, code, user);
+      return;
+    }
 
     let pub: { exists: boolean; claimed: boolean };
     try {
@@ -392,6 +413,88 @@ export class FirebaseDeviceService implements DeviceService {
       throw new ServiceError('invalid_code');
     }
     throw dbError(lastErr);
+  }
+
+  private async joinSharedDeviceViaRest(
+    id: string,
+    code: string,
+    user: NonNullable<typeof firebase.auth.currentUser>,
+  ): Promise<void> {
+    const dbUrl = (firebase.db.app.options.databaseURL ?? '').replace(/\/+$/, '');
+    if (!dbUrl) throw new ServiceError('network');
+
+    let token: string;
+    try {
+      token = await user.getIdToken();
+    } catch {
+      throw new ServiceError('network');
+    }
+    const authParam = `auth=${encodeURIComponent(token)}`;
+
+    let pub: { exists: boolean; claimed: boolean };
+    try {
+      const pubRes = await fetch(`${dbUrl}/devices/${id}/public.json?${authParam}`);
+      if (!pubRes.ok) {
+        throw new ServiceError(pubRes.status === 401 || pubRes.status === 403 ? 'not_found' : 'network');
+      }
+      pub = parsePublic(await pubRes.json());
+    } catch (e) {
+      if (e instanceof ServiceError) throw e;
+      throw new ServiceError('network');
+    }
+    if (!pub.exists || !pub.claimed) throw new ServiceError('not_found');
+
+    try {
+      const infoRes = await fetch(`${dbUrl}/devices/${id}/info.json?${authParam}`);
+      if (infoRes.ok && (await infoRes.json()) != null) {
+        throw new ServiceError('already_owned');
+      }
+    } catch (e) {
+      if (e instanceof ServiceError) throw e;
+    }
+
+    const firstRole: MemberRole = code.startsWith('V') ? 'view' : 'control';
+    const rolesToTry: MemberRole[] =
+      firstRole === 'view' ? ['view', 'control'] : ['control', 'view'];
+
+    let denied = false;
+    for (const role of rolesToTry) {
+      let res: Response;
+      try {
+        res = await fetch(`${dbUrl}/.json?${authParam}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(
+            joinSharedUpdates(
+              user.uid,
+              id,
+              code,
+              role,
+              user.email,
+              user.displayName,
+              { '.sv': 'timestamp' },
+            ),
+          ),
+        });
+      } catch {
+        throw new ServiceError('network');
+      }
+      if (res.ok) {
+        try {
+          goOnline(firebase.db);
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      if (res.status === 401 || res.status === 403) {
+        denied = true;
+        continue;
+      }
+      throw new ServiceError('unknown');
+    }
+    if (denied) throw new ServiceError('invalid_code');
+    throw new ServiceError('unknown');
   }
 
   async leaveSharedDevice(deviceId: string): Promise<void> {
