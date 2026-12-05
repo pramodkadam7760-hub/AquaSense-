@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#f4f7fb" />
     <title>AquaSense · Admin</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Cdefs%3E%3ClinearGradient id='bg' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2300C2E0'/%3E%3Cstop offset='1' stop-color='%230068B8'/%3E%3C/linearGradient%3E%3CclipPath id='c'%3E%3Cpath d='M 60 12 C 60 12 28 53.6 28 82.4 A 32 32 0 0 0 92 82.4 C 92 53.6 60 12 60 12 Z'/%3E%3C/clipPath%3E%3C/defs%3E%3Crect width='120' height='120' rx='28' fill='url(%23bg)'/%3E%3Cg transform='translate(12 6) scale(0.8)'%3E%3Cpath d='M 60 12 C 60 12 28 53.6 28 82.4 A 32 32 0 0 0 92 82.4 C 92 53.6 60 12 60 12 Z' fill='%23FFFFFF'/%3E%3Cg clip-path='url(%23c)'%3E%3Cpath d='M 10 66 Q 20 60 30 66 Q 40 72 50 66 Q 60 60 70 66 Q 80 72 90 66 Q 100 60 110 66 L 110 130 L 10 130 Z' fill='%2300C9A7'/%3E%3Cpath d='M 10 84 Q 22 78 34 84 Q 46 90 58 84 Q 70 78 82 84 Q 94 90 106 84 Q 118 78 130 84 L 110 130 L 10 130 Z' fill='%230077C8'/%3E%3C/g%3E%3Ccircle cx='60' cy='44' r='7' fill='%23FF7A45'/%3E%3C/g%3E%3C/svg%3E" />
     <style>
       :root {
         color-scheme: light;
@@ -31,7 +32,7 @@
       .shell { max-width: 1240px; margin: 0 auto; padding: 32px 28px 56px; }
       .topbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 30px; }
       .brand { display: flex; align-items: center; gap: 12px; }
-      .logo { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 14px; color: white; background: linear-gradient(145deg, #75a1ff, #4169df); font-size: 22px; font-weight: 800; }
+      .logo { display: block; width: 42px; height: 42px; border-radius: 10px; box-shadow: 0 4px 12px rgba(0, 104, 184, 0.22); flex-shrink: 0; }
       .brand-name { font-size: 17px; font-weight: 750; letter-spacing: -.02em; }
       .brand-sub { color: var(--muted); font-size: 12px; }
       .account { display: flex; align-items: center; gap: 12px; }
@@ -186,7 +187,26 @@
     <main class="shell">
       <header class="topbar">
         <div class="brand">
-          <div class="logo" aria-hidden="true">A</div>
+          <svg class="logo" viewBox="0 0 120 120" aria-hidden="true">
+            <defs>
+              <linearGradient id="aqs-bg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#00C2E0" />
+                <stop offset="1" stop-color="#0068B8" />
+              </linearGradient>
+              <clipPath id="aqs-drop-clip">
+                <path d="M 60 12 C 60 12 28 53.6 28 82.4 A 32 32 0 0 0 92 82.4 C 92 53.6 60 12 60 12 Z" />
+              </clipPath>
+            </defs>
+            <rect width="120" height="120" rx="28" fill="url(#aqs-bg)" />
+            <g transform="translate(12 6) scale(0.8)">
+              <path d="M 60 12 C 60 12 28 53.6 28 82.4 A 32 32 0 0 0 92 82.4 C 92 53.6 60 12 60 12 Z" fill="#FFFFFF" />
+              <g clip-path="url(#aqs-drop-clip)">
+                <path d="M 10 66 Q 20 60 30 66 Q 40 72 50 66 Q 60 60 70 66 Q 80 72 90 66 Q 100 60 110 66 L 110 130 L 10 130 Z" fill="#00C9A7" />
+                <path d="M 10 84 Q 22 78 34 84 Q 46 90 58 84 Q 70 78 82 84 Q 94 90 106 84 Q 118 78 130 84 L 110 130 L 10 130 Z" fill="#0077C8" />
+              </g>
+              <circle cx="60" cy="44" r="7" fill="#FF7A45" />
+            </g>
+          </svg>
           <div><div class="brand-name">AquaSense</div><div class="brand-sub">Operations console</div></div>
         </div>
         <div id="account" class="account" hidden>

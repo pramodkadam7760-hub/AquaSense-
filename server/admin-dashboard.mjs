@@ -32,6 +32,7 @@ const googleAuth = new GoogleAuth({
 const dashboardHtml = await readFile(
   fileURLToPath(new URL('./admin-dashboard/index.html', import.meta.url)),
 );
+const faviconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#00C2E0"/><stop offset="1" stop-color="#0068B8"/></linearGradient><clipPath id="c"><path d="M 60 12 C 60 12 28 53.6 28 82.4 A 32 32 0 0 0 92 82.4 C 92 53.6 60 12 60 12 Z"/></clipPath></defs><rect width="120" height="120" rx="28" fill="url(#bg)"/><g transform="translate(12 6) scale(0.8)"><path d="M 60 12 C 60 12 28 53.6 28 82.4 A 32 32 0 0 0 92 82.4 C 92 53.6 60 12 60 12 Z" fill="#FFFFFF"/><g clip-path="url(#c)"><path d="M 10 66 Q 20 60 30 66 Q 40 72 50 66 Q 60 60 70 66 Q 80 72 90 66 Q 100 60 110 66 L 110 130 L 10 130 Z" fill="#00C9A7"/><path d="M 10 84 Q 22 78 34 84 Q 46 90 58 84 Q 70 78 82 84 Q 94 90 106 84 Q 118 78 130 84 L 110 130 L 10 130 Z" fill="#0077C8"/></g><circle cx="60" cy="44" r="7" fill="#FF7A45"/></g></svg>`;
 const OFFLINE_AFTER_MS = 60_000;
 const LOW_SENSOR_BATTERY_MV = 3400;
 const fleetStateCache = new Map();
@@ -446,9 +447,9 @@ const server = createServer(async (req, res) => {
       json(res, 200, { devices, users, release: release.val() ?? null, serverTime: Date.now() });
       return;
     }
-    if (req.method === 'GET' && url.pathname === '/favicon.ico') {
-      res.writeHead(204);
-      res.end();
+    if (req.method === 'GET' && (url.pathname === '/favicon.ico' || url.pathname === '/favicon.svg')) {
+      res.writeHead(200, { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=86400' });
+      res.end(faviconSvg);
       return;
     }
     json(res, 404, { error: 'Not found' });
