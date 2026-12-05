@@ -229,11 +229,6 @@ export class FirebaseDeviceService implements DeviceService {
                         (rs) => {
                           const r = parseMemberRole(rs.val());
                           roles.set(id, r);
-                          if (!r) {
-                            void remove(ref(firebase.db, `users/${user.uid}/devices/${id}`)).catch(
-                              () => undefined,
-                            );
-                          }
                           emit();
                         },
                         () => {
@@ -249,9 +244,6 @@ export class FirebaseDeviceService implements DeviceService {
                   infos.set(id, null);
                   dropRoleSub(id);
                   roles.set(id, null);
-                  void remove(ref(firebase.db, `users/${user.uid}/devices/${id}`)).catch(
-                    () => undefined,
-                  );
                   emit();
                 },
               ),
@@ -377,7 +369,11 @@ export class FirebaseDeviceService implements DeviceService {
     // Already owner or already joined? (Other users get permission_denied reading /info.)
     try {
       const infoSnap = await get(ref(firebase.db, dev(id, 'info')));
-      if (infoSnap.exists()) return;
+      if (infoSnap.exists()) {
+        // Ensure the user's own device list link exists in case an earlier join left it missing.
+        await set(ref(firebase.db, `users/${user.uid}/devices/${id}`), true);
+        return;
+      }
     } catch {
       // ignore permission_denied
     }
@@ -446,7 +442,14 @@ export class FirebaseDeviceService implements DeviceService {
 
     try {
       const infoRes = await fetch(`${dbUrl}/devices/${id}/info.json?${authParam}`);
-      if (infoRes.ok && (await infoRes.json()) != null) return;
+      if (infoRes.ok && (await infoRes.json()) != null) {
+        await fetch(`${dbUrl}/users/${user.uid}/devices/${id}.json?${authParam}`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: 'true',
+        }).catch(() => undefined);
+        return;
+      }
     } catch {
       // ignore permission_denied
     }
