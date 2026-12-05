@@ -89,10 +89,32 @@ function dbError(e: unknown): ServiceError {
 
 export class FirebaseDeviceService implements DeviceService {
   private online = false;
+  private onlineWaiters = new Set<() => void>();
 
   constructor() {
     onValue(ref(firebase.db, '.info/connected'), (s) => {
       this.online = s.val() === true;
+      if (this.online && this.onlineWaiters.size > 0) {
+        const waiters = [...this.onlineWaiters];
+        this.onlineWaiters.clear();
+        waiters.forEach((resolve) => resolve());
+      }
+    });
+  }
+
+  /** Wait briefly for `.info/connected` so cold-start deep links don't race the RTDB handshake. */
+  private ensureOnline(timeoutMs = 6000): Promise<boolean> {
+    if (this.online) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        this.onlineWaiters.delete(done);
+        resolve(this.online);
+      }, timeoutMs);
+      this.onlineWaiters.add(done);
     });
   }
 
@@ -249,7 +271,7 @@ export class FirebaseDeviceService implements DeviceService {
     const litresErr = validateTankLitres(tankLitres);
     if (litresErr) throw new ServiceError('validation', { tankLitres: litresErr });
     // Offline, the write would be queued and the claim screen would wait forever.
-    if (!this.online) throw new ServiceError('network');
+    if (!(await this.ensureOnline())) throw new ServiceError('network');
     const uid = this.uid();
 
     let pub: { exists: boolean; claimed: boolean };
@@ -304,7 +326,7 @@ export class FirebaseDeviceService implements DeviceService {
 
   /** Removes the tank from this account and frees it, so it can be claimed again. */
   async removeDevice(deviceId: string): Promise<void> {
-    if (!this.online) throw new ServiceError('network');
+    if (!(await this.ensureOnline())) throw new ServiceError('network');
     try {
       await update(ref(firebase.db), releaseUpdates(this.uid(), deviceId));
     } catch (e) {
@@ -319,7 +341,7 @@ export class FirebaseDeviceService implements DeviceService {
     if (!DEVICE_ID_RE.test(id)) throw new ServiceError('invalid_device_id');
     const code = normalizeClaimCode(shareCode);
     if (!CLAIM_CODE_RE.test(code)) throw new ServiceError('invalid_code');
-    if (!this.online) throw new ServiceError('network');
+    if (!(await this.ensureOnline())) throw new ServiceError('network');
     const user = firebase.auth.currentUser;
     if (!user) throw new ServiceError('unknown');
 
@@ -373,7 +395,7 @@ export class FirebaseDeviceService implements DeviceService {
   }
 
   async leaveSharedDevice(deviceId: string): Promise<void> {
-    if (!this.online) throw new ServiceError('network');
+    if (!(await this.ensureOnline())) throw new ServiceError('network');
     try {
       await update(ref(firebase.db), leaveSharedUpdates(this.uid(), deviceId));
     } catch (e) {
@@ -398,7 +420,7 @@ export class FirebaseDeviceService implements DeviceService {
   }
 
   async createShareInvite(deviceId: string, role: MemberRole): Promise<ShareInvite> {
-    if (!this.online) throw new ServiceError('network');
+    if (!(await this.ensureOnline())) throw new ServiceError('network');
     const code = generateShareCode(role);
     const createdAt = Date.now();
     try {
@@ -414,7 +436,7 @@ export class FirebaseDeviceService implements DeviceService {
   }
 
   async revokeShareInvite(deviceId: string): Promise<void> {
-    if (!this.online) throw new ServiceError('network');
+    if (!(await this.ensureOnline())) throw new ServiceError('network');
     try {
       await remove(ref(firebase.db, dev(deviceId, 'shareInvite')));
     } catch (e) {
@@ -423,7 +445,7 @@ export class FirebaseDeviceService implements DeviceService {
   }
 
   async updateMemberRole(deviceId: string, memberUid: string, role: MemberRole): Promise<void> {
-    if (!this.online) throw new ServiceError('network');
+    if (!(await this.ensureOnline())) throw new ServiceError('network');
     try {
       await set(ref(firebase.db, dev(deviceId, `members/${memberUid}/role`)), role);
     } catch (e) {
@@ -432,7 +454,7 @@ export class FirebaseDeviceService implements DeviceService {
   }
 
   async removeMember(deviceId: string, memberUid: string): Promise<void> {
-    if (!this.online) throw new ServiceError('network');
+    if (!(await this.ensureOnline())) throw new ServiceError('network');
     try {
       await update(ref(firebase.db), {
         [`devices/${deviceId}/members/${memberUid}`]: null,
@@ -579,7 +601,7 @@ export class FirebaseDeviceService implements DeviceService {
   }
 
   async clearEvents(deviceId: string): Promise<void> {
-    if (!this.online) throw new ServiceError('network');
+    if (!(await this.ensureOnline())) throw new ServiceError('network');
     try {
       await remove(ref(firebase.db, dev(deviceId, 'events')));
     } catch (e) {
@@ -607,7 +629,7 @@ export class FirebaseDeviceService implements DeviceService {
     cmd: CommandName,
     extra: Partial<Command> = {},
   ): Promise<CommandResult> {
-    if (!this.online) return { status: 'timeout' };
+    if (!(await this.ensureOnline(2000))) return { status: 'timeout' };
     const uid = this.uid();
     const cmdRef = push(ref(firebase.db, dev(deviceId, 'commands')));
     let stop: Unsubscribe = () => undefined;
