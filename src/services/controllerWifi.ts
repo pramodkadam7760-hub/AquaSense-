@@ -140,10 +140,20 @@ export const controllerApi = {
   /** Sends the home Wi-Fi and waits for the controller's own connection test (up to ~30 s). */
   async connectHome(key: string, ssid: string, password: string): Promise<WifiTestState> {
     await call(key, '/wifi', { ssid, password });
-    for (let i = 0; i < 30; i++) {
+    let missed = 0;
+    for (let i = 0; i < 32; i++) {
       await new Promise((ok) => setTimeout(ok, 1000));
-      const r = await call<{ state: WifiTestState }>(key, '/wifi');
-      if (r.state === 'connected' || r.state === 'failed') return r.state;
+      try {
+        const r = await call<{ state: WifiTestState }>(key, '/wifi');
+        missed = 0;
+        if (r.state === 'connected' || r.state === 'failed') return r.state;
+      } catch (e) {
+        // ESP32 AP hops channel briefly while STA joins a router on another channel: retry a few misses.
+        if (e instanceof ControllerWifiFailure && e.code === 'no_answer' && ++missed <= 3) {
+          continue;
+        }
+        throw e;
+      }
     }
     return 'failed';
   },

@@ -20,6 +20,12 @@ struct SetupNetwork {
 };
 static SetupNetwork savedNetwork = {};
 static SetupNetwork pendingNetwork = {};
+static bool setupRoutesRegistered = false;
+static unsigned long wifiOfflineSince = 0;
+
+static const char* wifiPassOrNull(const SetupNetwork& net) {
+  return net.password[0] ? net.password : nullptr;
+}
 
 static bool hexText(const String& value, unsigned int length) {
   return value.length() == length &&
@@ -150,11 +156,11 @@ static const char* beginWifiTest(const String& ssid, const String& password) {
     return "Check the Wi-Fi name and password.";
   ssid.toCharArray(pendingNetwork.ssid, sizeof(pendingNetwork.ssid));
   password.toCharArray(pendingNetwork.password, sizeof(pendingNetwork.password));
-  if (WiFi.status() == WL_CONNECTED && !WiFi.disconnect(false, false, 500)) {
-    pendingNetwork = {};
-    return "Could not start the connection test. Please try again.";
-  }
-  WiFi.begin(pendingNetwork.ssid, pendingNetwork.password);
+  WiFi.scanDelete();
+  // Disconnect even when WL_DISCONNECTED so an out-of-range saved Wi-Fi stops retrying first.
+  WiFi.disconnect(false, false, 500);
+  delay(50);
+  WiFi.begin(pendingNetwork.ssid, wifiPassOrNull(pendingNetwork));
   wifiDeadline = millis() + 25000UL;
   wifiMessage = "Connecting. Wait a few seconds, then check the connection.";
   wifiResult = "testing";
@@ -246,7 +252,7 @@ static void apiScan() {
   apiSend(200, doc);
   // The list is out: try the saved Wi-Fi again (unless the app is testing a new one)
   if (scanPausedHome && !wifiDeadline && savedNetwork.ssid[0] && WiFi.status() != WL_CONNECTED)
-    WiFi.begin(savedNetwork.ssid, savedNetwork.password);
+    WiFi.begin(savedNetwork.ssid, wifiPassOrNull(savedNetwork));
   scanPausedHome = false;
 }
 
@@ -340,6 +346,41 @@ static void activateFromPhone() {
     setupPage("Setup cannot be saved now.");
 }
 
+static void openSetupHotspot() {
+  if (!setupId.length() || !setupKey.length()) return;
+  if (!(WiFi.getMode() & WIFI_AP)) WiFi.mode(WIFI_AP_STA);
+  setupAp = WiFi.softAP(String("AquaSense-") + setupId.substring(4), setupKey, 1, false, 1);
+  if (!setupAp) return;
+  char nonce[17];
+  snprintf(nonce, sizeof(nonce), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+  setupNonce = nonce;
+  setupDeadline = millis() + 15 * 60000UL;
+  if (!setupRoutesRegistered) {
+    setupServer.on("/", HTTP_GET, [] { if (setupRequestAllowed()) setupPage(); });
+    setupServer.on("/wifi", HTTP_POST, setupWifi);
+    setupServer.on("/activate", HTTP_POST, activateFromPhone);
+    setupServer.on("/api/info", HTTP_GET, apiInfo);
+    setupServer.on("/api/scan", HTTP_GET, apiScan);
+    setupServer.on("/api/wifi", HTTP_GET, apiWifiGet);
+    setupServer.on("/api/wifi", HTTP_POST, apiWifiPost);
+    setupServer.on("/api/finish", HTTP_POST, apiFinish);
+    static const char* headerKeys[] = { "X-AquaSense-Key" };
+    setupServer.collectHeaders(headerKeys, 1);
+    setupServer.on("/finish", HTTP_POST, [] {
+      if (!setupRequestAllowed()) return;
+      bool homeWifi = savedNetwork.ssid[0] && WiFi.status() == WL_CONNECTED;
+      if ((!cfg.commissioned && !homeWifi) || wifiDeadline) {
+        setupPage("Connect home Wi-Fi before closing the hotspot."); return;
+      }
+      setupServer.send(200, "text/plain", "Setup hotspot is closing. Reconnect to home Wi-Fi and return to AquaSense.");
+      setupDeadline = millis() + 2000;
+    });
+    setupRoutesRegistered = true;
+  }
+  setupServer.begin();
+  LOG("[SETUP] Hotspot AquaSense-%s available for 15 minutes", setupId.substring(4).c_str());
+}
+
 static void startPhoneSetup() {
   struct { char id[11]; char key[17]; } label = {};
   prefs.getBytes("phoneLabel", &label, sizeof(label));
@@ -349,39 +390,13 @@ static void startPhoneSetup() {
     setupKey = label.key;
     setupId = label.id;
     WiFi.mode(WIFI_AP_STA);
-    setupAp = WiFi.softAP(String("AquaSense-") + (label.id + 4), label.key, 1, false, 1);
+    openSetupHotspot();
   }
   if (!setupAp) WiFi.mode(savedNetwork.ssid[0] ? WIFI_STA : WIFI_OFF);
   if (savedNetwork.ssid[0]) {
-    WiFi.begin(savedNetwork.ssid, savedNetwork.password);
+    WiFi.begin(savedNetwork.ssid, wifiPassOrNull(savedNetwork));
     wifiMessage = "Previously saved Wi-Fi settings are available.";
   }
-  if (!setupAp) return;
-  char nonce[17];
-  snprintf(nonce, sizeof(nonce), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
-  setupNonce = nonce;
-  setupDeadline = millis() + 15 * 60000UL;
-  setupServer.on("/", HTTP_GET, [] { if (setupRequestAllowed()) setupPage(); });
-  setupServer.on("/wifi", HTTP_POST, setupWifi);
-  setupServer.on("/activate", HTTP_POST, activateFromPhone);
-  setupServer.on("/api/info", HTTP_GET, apiInfo);
-  setupServer.on("/api/scan", HTTP_GET, apiScan);
-  setupServer.on("/api/wifi", HTTP_GET, apiWifiGet);
-  setupServer.on("/api/wifi", HTTP_POST, apiWifiPost);
-  setupServer.on("/api/finish", HTTP_POST, apiFinish);
-  static const char* headerKeys[] = { "X-AquaSense-Key" };
-  setupServer.collectHeaders(headerKeys, 1);
-  setupServer.on("/finish", HTTP_POST, [] {
-    if (!setupRequestAllowed()) return;
-    bool homeWifi = savedNetwork.ssid[0] && WiFi.status() == WL_CONNECTED;
-    if ((!cfg.commissioned && !homeWifi) || wifiDeadline) {
-      setupPage("Connect home Wi-Fi before closing the hotspot."); return;
-    }
-    setupServer.send(200, "text/plain", "Setup hotspot is closing. Reconnect to home Wi-Fi and return to AquaSense.");
-    setupDeadline = millis() + 2000;
-  });
-  setupServer.begin();
-  LOG("[SETUP] Hotspot AquaSense-%s available for 15 minutes", label.id + 4);
 }
 
 // Serial `wifi` (1.8.2): set the home Wi-Fi over the USB cable when the phone setup can't be used.
@@ -416,7 +431,7 @@ static void wifiCommand(const String& rest) {
     }
     WiFi.scanDelete();
     if (WiFi.status() != WL_CONNECTED && !wifiDeadline && savedNetwork.ssid[0])
-      WiFi.begin(savedNetwork.ssid, savedNetwork.password);
+      WiFi.begin(savedNetwork.ssid, wifiPassOrNull(savedNetwork));
     return;
   }
   int bar = rest.lastIndexOf('|');
@@ -437,7 +452,7 @@ static void servicePhoneSetup() {
         LOG("[WIFI] Connected to '%s' (signal %d dBm) - saved", savedNetwork.ssid, WiFi.RSSI());
       } else {
         WiFi.disconnect();
-        if (savedNetwork.ssid[0]) WiFi.begin(savedNetwork.ssid, savedNetwork.password);
+        if (savedNetwork.ssid[0]) WiFi.begin(savedNetwork.ssid, wifiPassOrNull(savedNetwork));
         wifiMessage = "Connected, but could not save Wi-Fi. Please try again.";
         wifiResult = "failed";
       }
@@ -445,7 +460,7 @@ static void servicePhoneSetup() {
       pendingNetwork = {};
     } else if ((long)(millis() - wifiDeadline) >= 0) {
       WiFi.disconnect();
-      if (savedNetwork.ssid[0]) WiFi.begin(savedNetwork.ssid, savedNetwork.password);
+      if (savedNetwork.ssid[0]) WiFi.begin(savedNetwork.ssid, wifiPassOrNull(savedNetwork));
       wifiDeadline = 0;
       pendingNetwork = {};
       wifiMessage = "Could not connect. Check the Wi-Fi name and password and try again.";
@@ -453,7 +468,19 @@ static void servicePhoneSetup() {
       LOG("[WIFI] Could not connect - check the Wi-Fi name and password (2.4 GHz only)");
     }
   }
-  if (!setupAp) return;
+  if (!setupAp) {
+    // Reopen the setup hotspot automatically if saved Wi-Fi drops for 60 s so family can switch networks.
+    if (savedNetwork.ssid[0] && WiFi.status() != WL_CONNECTED && !wifiDeadline && !relayOn) {
+      if (!wifiOfflineSince) wifiOfflineSince = millis();
+      else if ((long)(millis() - wifiOfflineSince) >= 60000L) {
+        wifiOfflineSince = 0;
+        openSetupHotspot();
+      }
+    } else {
+      wifiOfflineSince = 0;
+    }
+    return;
+  }
   if ((long)(millis() - setupDeadline) >= 0) {
     setupServer.stop();
     WiFi.softAPdisconnect(true);
