@@ -104,7 +104,7 @@ function Tile({
 export default function TankScreen() {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
-  const now = useNow(1000);
+  const now = useNow(15_000);
   const [skySize, setSkySize] = useState({ w: 0, h: 0 });
   const { deviceId, info } = useSelectedDevice();
   const { state } = useDeviceState(deviceId);
@@ -304,7 +304,7 @@ export default function TankScreen() {
         </View>
       </Tile>
 
-      {deviceId && <MotorButton deviceId={deviceId} state={state} config={config} now={now} />}
+      {deviceId && <MotorButton deviceId={deviceId} state={state} config={config} />}
     </Screen>
   );
 }

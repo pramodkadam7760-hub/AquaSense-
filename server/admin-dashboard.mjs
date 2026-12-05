@@ -263,7 +263,7 @@ const server = createServer(async (req, res) => {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
         'content-security-policy':
-          "default-src 'self'; connect-src 'self' https://identitytoolkit.googleapis.com; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:",
+          "default-src 'self'; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:",
         'x-content-type-options': 'nosniff',
       });
       res.end(dashboardHtml);

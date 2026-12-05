@@ -74,13 +74,24 @@ function homeArc(panelW: number) {
   };
 }
 
+function UpdatedAgoText({ updatedAt }: { updatedAt: number }) {
+  const { t } = useTranslation();
+  const [now, setNow] = useState(() => Date.now());
+  const recent = now - updatedAt < 60_000;
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), recent ? 1000 : 15_000);
+    return () => clearInterval(id);
+  }, [recent]);
+  return <>{` · ${t('chips.updated', { ago: formatAgo(t, updatedAt, now) })}`}</>;
+}
+
 export default function HomeScreen() {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   const insets = useSafeAreaInsets();
   const windowWidth = useWindowDimensions().width;
   const tabBar = useContext(BottomTabBarHeightContext) ?? 0;
-  const now = useNow(1000);
+  const now = useNow(15_000);
   const panelW = windowWidth - 32;
   // Leave room for the floating stat chips on narrow phones.
   const tankWidth = Math.min(TANK_MAX_W, panelW * 0.48);
@@ -257,7 +268,7 @@ export default function HomeScreen() {
             <View style={[styles.dot, { backgroundColor: live.color }]} />
             <Text style={[typography.body, { color: colors.textOnBlueSoft }]}>
               {live.label}
-              {state ? ` · ${t('chips.updated', { ago: formatAgo(t, state.updatedAt, now) })}` : ''}
+              {state ? <UpdatedAgoText updatedAt={state.updatedAt} /> : null}
             </Text>
           </View>
 
@@ -333,7 +344,7 @@ export default function HomeScreen() {
             </GlassCard>
           )}
 
-          <MotorButton deviceId={deviceId} state={state} config={config} now={now} />
+          <MotorButton deviceId={deviceId} state={state} config={config} />
 
           {forecast && (
             <GlassCard style={styles.forecast} enter={1}>

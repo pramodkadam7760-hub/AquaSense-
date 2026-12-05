@@ -1,19 +1,46 @@
 import { useEffect, useState } from 'react';
 
-import { deviceService } from '@/services';
+import { deviceService, type Unsubscribe } from '@/services';
 import { useAppStore } from '@/store/appStore';
 import type { DeviceInfo, DeviceSummary } from '@/types/aquasense';
 
+const sharedDevices: {
+  hasValue: boolean;
+  devices: DeviceSummary[];
+  listeners: Set<() => void>;
+  unsub: Unsubscribe | null;
+} = {
+  hasValue: false,
+  devices: [],
+  listeners: new Set(),
+  unsub: null,
+};
+
 export function useDevices(): { devices: DeviceSummary[]; loading: boolean } {
-  const [devices, setDevices] = useState<DeviceSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [, setTick] = useState(0);
   useEffect(() => {
-    return deviceService.subscribeMyDevices((d) => {
-      setDevices(d);
-      setLoading(false);
-    });
+    const notify = () => setTick((t) => t + 1);
+    sharedDevices.listeners.add(notify);
+    if (!sharedDevices.unsub) {
+      sharedDevices.unsub = deviceService.subscribeMyDevices((d) => {
+        sharedDevices.hasValue = true;
+        sharedDevices.devices = d;
+        sharedDevices.listeners.forEach((l) => l());
+      });
+    } else if (sharedDevices.hasValue) {
+      notify();
+    }
+    return () => {
+      sharedDevices.listeners.delete(notify);
+      if (sharedDevices.listeners.size === 0) {
+        sharedDevices.unsub?.();
+        sharedDevices.unsub = null;
+        sharedDevices.hasValue = false;
+        sharedDevices.devices = [];
+      }
+    };
   }, []);
-  return { devices, loading };
+  return { devices: sharedDevices.devices, loading: !sharedDevices.hasValue };
 }
 
 /**

@@ -177,6 +177,9 @@ export class FirebaseAuthService implements AuthService {
   }
 
   async signOut(): Promise<void> {
+    // Remove this phone's push token before clearing Firebase auth so RTDB rules allow the delete.
+    const { unregisterPushNotifications } = await import('./pushNotifications');
+    await unregisterPushNotifications().catch(() => undefined);
     // Also forget the Google account, so the picker shows again next time.
     if (this.googleReady) await GoogleSignin.signOut().catch(() => null);
     await signOut(firebase.auth);

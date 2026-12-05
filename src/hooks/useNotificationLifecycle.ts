@@ -35,7 +35,7 @@ export function useNotificationLifecycle(ready: boolean, user: AuthUser | null):
     void registerIfAlreadyAllowed(userId).catch(() => undefined);
 
     const tokenSubscription = notifications.addPushTokenListener(() => {
-      void registerIfAlreadyAllowed(userId).catch(() => undefined);
+      void registerIfAlreadyAllowed(userId, true).catch(() => undefined);
     });
     const openHome = (notification: Notification) => {
       if (!active) return;

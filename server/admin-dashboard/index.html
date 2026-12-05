@@ -321,7 +321,12 @@
     </main>
     <script>
       const $ = (id) => document.getElementById(id);
+      const SESSION_KEY = 'aquasense.admin.session.v1';
       let idToken = null;
+      let refreshToken = null;
+      let tokenExpiresAt = 0;
+      let tokenRefreshTimer = null;
+      let refreshPromise = null;
       let devices = [];
       let users = [];
       let latestVersion = null;
@@ -499,20 +504,85 @@
           $('release').hidden = true;
         }
       }
+      function saveSession(email) {
+        try {
+          sessionStorage.setItem(SESSION_KEY, JSON.stringify({ idToken, refreshToken, tokenExpiresAt, email }));
+        } catch {
+          // ignore private mode storage errors
+        }
+      }
+      function clearSession(noticeMessage = '', isError = false) {
+        idToken = null;
+        refreshToken = null;
+        tokenExpiresAt = 0;
+        clearTimeout(tokenRefreshTimer);
+        tokenRefreshTimer = null;
+        clearInterval(refreshTimer);
+        statusAbortController?.abort();
+        statusAbortController = null;
+        stopLiveStream();
+        devices = [];
+        users = [];
+        try { sessionStorage.removeItem(SESSION_KEY); } catch {}
+        $('dashboard').hidden = true;
+        $('account').hidden = true;
+        $('login-view').hidden = false;
+        $('password').value = '';
+        setNotice(noticeMessage, isError, $('login-notice'));
+      }
+      function scheduleTokenRefresh() {
+        clearTimeout(tokenRefreshTimer);
+        if (!refreshToken || !tokenExpiresAt) return;
+        const delayMs = Math.max(10_000, tokenExpiresAt - Date.now() - 300_000);
+        tokenRefreshTimer = setTimeout(() => { void refreshAuthToken(); }, delayMs);
+      }
+      async function refreshAuthToken() {
+        if (!refreshToken || !apiKey) return false;
+        if (refreshPromise) return refreshPromise;
+        refreshPromise = (async () => {
+          try {
+            const response = await fetch(`https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(apiKey)}`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/x-www-form-urlencoded' },
+              body: `grant_type=refresh_token&refresh_token=${encodeURIComponent(refreshToken)}`,
+            });
+            const data = await response.json();
+            if (!response.ok || !data.id_token) return false;
+            idToken = data.id_token;
+            if (data.refresh_token) refreshToken = data.refresh_token;
+            tokenExpiresAt = Date.now() + (Number(data.expires_in) || 3600) * 1000;
+            saveSession($('account-email').textContent || '');
+            scheduleTokenRefresh();
+            return true;
+          } catch {
+            return false;
+          } finally {
+            refreshPromise = null;
+          }
+        })();
+        return refreshPromise;
+      }
+      async function ensureFreshToken() {
+        if (idToken && tokenExpiresAt && Date.now() < tokenExpiresAt - 300_000) return true;
+        if (refreshToken) return refreshAuthToken();
+        return Boolean(idToken);
+      }
+      async function apiFetch(url, options = {}) {
+        await ensureFreshToken();
+        const makeHeaders = () => ({ ...(options.headers || {}), authorization: `Bearer ${idToken}` });
+        let response = await fetch(url, { ...options, headers: makeHeaders() });
+        if (response.status === 401 && !options.signal?.aborted && await refreshAuthToken()) {
+          response = await fetch(url, { ...options, headers: makeHeaders() });
+        }
+        return response;
+      }
+
       async function loadDevices() {
         try {
-          const response = await fetch('/api/devices', {
-            headers: { authorization: `Bearer ${idToken}` },
-            cache: 'no-store',
-          });
+          const response = await apiFetch('/api/devices', { cache: 'no-store' });
           const data = await response.json();
           if (response.status === 401) {
-            idToken = null;
-            clearInterval(refreshTimer);
-            $('dashboard').hidden = true;
-            $('account').hidden = true;
-            $('login-view').hidden = false;
-            setNotice(data.error || 'Please sign in again.', true, $('login-notice'));
+            clearSession(data.error || 'Please sign in again.', true);
             return;
           }
           if (response.status === 403) throw new Error(data.error || 'This account does not have admin access.');
@@ -532,8 +602,7 @@
         const controller = new AbortController();
         statusAbortController = controller;
         try {
-          const response = await fetch('/api/status', {
-            headers: { authorization: `Bearer ${idToken}` },
+          const response = await apiFetch('/api/status', {
             cache: 'no-store',
             signal: controller.signal,
           });
@@ -740,8 +809,7 @@
         const controller = new AbortController();
         liveAbortController = controller;
         try {
-          const response = await fetch(`/api/devices/${encodeURIComponent(deviceId)}/live`, {
-            headers: { authorization: `Bearer ${idToken}` },
+          const response = await apiFetch(`/api/devices/${encodeURIComponent(deviceId)}/live`, {
             cache: 'no-store',
             signal: controller.signal,
           });
@@ -859,8 +927,7 @@
         $('logs-panel').hidden = false;
         void watchLive(deviceId);
         try {
-          const response = await fetch(`/api/devices/${encodeURIComponent(deviceId)}/logs`, {
-            headers: { authorization: `Bearer ${idToken}` },
+          const response = await apiFetch(`/api/devices/${encodeURIComponent(deviceId)}/logs`, {
             cache: 'no-store',
           });
           const data = await response.json();
@@ -883,9 +950,9 @@
           `Final confirmation: permanently delete ${deviceId} and its controller login? This cannot be undone.`,
         )) return;
         try {
-          const response = await fetch(`/api/devices/${encodeURIComponent(deviceId)}`, {
+          const response = await apiFetch(`/api/devices/${encodeURIComponent(deviceId)}`, {
             method: 'DELETE',
-            headers: { authorization: `Bearer ${idToken}`, 'content-type': 'application/json' },
+            headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ confirm: typed, permanent: true }),
           });
           const data = await response.json();
@@ -909,9 +976,9 @@
         if (typed !== selectedDeviceId) return;
         if (!window.confirm(`Delete stored ${label} for ${selectedDeviceId}? This cannot be undone. The controller will continue recording new logs.`)) return;
         try {
-          const response = await fetch(`/api/devices/${encodeURIComponent(selectedDeviceId)}/logs/${type}`, {
+          const response = await apiFetch(`/api/devices/${encodeURIComponent(selectedDeviceId)}/logs/${type}`, {
             method: 'DELETE',
-            headers: { authorization: `Bearer ${idToken}`, 'content-type': 'application/json' },
+            headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ confirm: typed }),
           });
           const data = await response.json();
@@ -966,6 +1033,17 @@
         URL.revokeObjectURL(href);
       });
 
+      function startAuthenticatedDashboard(email) {
+        $('account-email').textContent = email || '';
+        $('account').hidden = false;
+        $('login-view').hidden = true;
+        $('dashboard').hidden = false;
+        scheduleTokenRefresh();
+        void loadDevices();
+        clearInterval(refreshTimer);
+        refreshTimer = setInterval(loadDevices, 30_000);
+        void watchFleetStatus();
+      }
       $('login-form').addEventListener('submit', async (event) => {
         event.preventDefault();
         const button = $('login-button');
@@ -984,14 +1062,10 @@
           const data = await response.json();
           if (!response.ok) throw new Error(data.error?.message || 'Sign in failed.');
           idToken = data.idToken;
-          $('account-email').textContent = data.email || '';
-          $('account').hidden = false;
-          $('login-view').hidden = true;
-          $('dashboard').hidden = false;
-          await loadDevices();
-          clearInterval(refreshTimer);
-          refreshTimer = setInterval(loadDevices, 30_000);
-          void watchFleetStatus();
+          refreshToken = data.refreshToken || null;
+          tokenExpiresAt = Date.now() + (Number(data.expiresIn) || 3600) * 1000;
+          saveSession(data.email || '');
+          startAuthenticatedDashboard(data.email || '');
         } catch (error) {
           const message = error.message === 'EMAIL_NOT_FOUND' || error.message === 'INVALID_PASSWORD'
             ? 'Check your email and password.' : error.message;
@@ -1001,18 +1075,7 @@
         }
       });
       $('sign-out').addEventListener('click', () => {
-        idToken = null;
-        devices = [];
-        users = [];
-        clearInterval(refreshTimer);
-        statusAbortController?.abort();
-        statusAbortController = null;
-        stopLiveStream();
-        $('dashboard').hidden = true;
-        $('account').hidden = true;
-        $('login-view').hidden = false;
-        $('password').value = '';
-        setNotice('', false, $('login-notice'));
+        clearSession();
       });
       document.querySelectorAll('[data-main-tab]').forEach((button) => button.addEventListener('click', () => {
         activeMainTab = button.dataset.mainTab;
@@ -1036,8 +1099,23 @@
         document.querySelectorAll('.user-filter').forEach((b) => b.classList.toggle('active', b === button));
         renderUsers();
       }));
-      fetch('/api/config').then((r) => r.json()).then((config) => {
+      fetch('/api/config').then((r) => r.json()).then(async (config) => {
         apiKey = config.apiKey;
+        try {
+          const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
+          if (saved?.refreshToken) {
+            idToken = saved.idToken || null;
+            refreshToken = saved.refreshToken;
+            tokenExpiresAt = Number(saved.tokenExpiresAt) || 0;
+            if (await ensureFreshToken()) {
+              startAuthenticatedDashboard(saved.email || '');
+            } else {
+              clearSession();
+            }
+          }
+        } catch {
+          clearSession();
+        }
       }).catch(() => setNotice('Could not connect to the dashboard server.', true, $('login-notice')));
     </script>
   </body>

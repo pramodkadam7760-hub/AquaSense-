@@ -6,6 +6,7 @@ import { StyleSheet, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { useCommand } from '@/hooks/useCommand';
+import { useNow } from '@/hooks/useNow';
 import { motorAction, type StartBlock } from '@/lib/level';
 import { formatCountdown } from '@/lib/time';
 import { showToast } from '@/store/toastStore';
@@ -17,16 +18,19 @@ export function MotorButton({
   deviceId,
   state,
   config,
-  now,
+  now: externalNow,
 }: {
   deviceId: string;
   state: DeviceState | null;
   config: DeviceConfig | null;
-  now: number;
+  now?: number;
 }) {
   const { t } = useTranslation();
   const { send, pending } = useCommand(deviceId);
   const [confirm, setConfirm] = useState<CommandName | null>(null);
+  const isResting = state?.mode === 'RESTING' && state.restEndsAt != null;
+  const localNow = useNow(externalNow == null && isResting ? 1000 : 15_000);
+  const now = externalNow ?? localNow;
 
   const action = motorAction(state, config, now);
 

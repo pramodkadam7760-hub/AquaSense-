@@ -42,7 +42,7 @@ export default function SettingsScreen() {
   const compact = useWindowDimensions().width < 360;
   // More has its own colour: orange icon tiles.
   const tint = { color: colors.section.more, bg: colors.sectionSoft.more };
-  const now = useNow(1000);
+  const now = useNow(15_000);
   const { signOut, deleteAccount } = useAuth();
   const { deviceId, info } = useSelectedDevice();
   const { state } = useDeviceState(deviceId);

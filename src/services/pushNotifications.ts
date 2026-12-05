@@ -10,10 +10,13 @@ import { deviceLanguage } from '@/i18n';
 import { USE_MOCK } from './index';
 
 const REGISTRATION_KEY = 'aquasense.push.registration.v1';
+const LOCALE_SYNC_KEY = 'aquasense.push.locale.v1';
+const TOKEN_REFRESH_MS = 7 * 24 * 3600_000;
 
 interface LocalRegistration {
   uid: string;
   tokenKey: string;
+  syncedAt?: number;
 }
 
 export function supportsPushNotifications(): boolean {
@@ -78,6 +81,7 @@ export async function notificationsAllowed(): Promise<boolean> {
 /** Ask after the user opens notification settings, then associate the Expo token with their account. */
 export async function enablePushNotifications(
   uid: string,
+  options: { skipIfRecent?: boolean } = {},
 ): Promise<'enabled' | 'denied' | 'unsupported'> {
   const notifications = getNotifications();
   if (!notifications) return 'unsupported';
@@ -103,34 +107,44 @@ export async function enablePushNotifications(
   const token = (await notifications.getExpoPushTokenAsync({ projectId })).data;
   const tokenKey = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, token);
   const previous = await getLocalRegistration();
+  if (
+    options.skipIfRecent &&
+    previous?.uid === uid &&
+    previous.tokenKey === tokenKey &&
+    typeof previous.syncedAt === 'number' &&
+    Date.now() - previous.syncedAt < TOKEN_REFRESH_MS
+  ) {
+    return 'enabled';
+  }
   if (previous && (previous.uid !== uid || previous.tokenKey !== tokenKey)) {
     await removeRegistration(previous).catch(() => undefined);
   }
 
   const { db } = getFirebase();
   const { ref, set } = getDatabaseApi();
+  const syncedAt = Date.now();
   await set(ref(db, `users/${uid}/pushTokens/${tokenKey}`), {
     token,
     platform: Platform.OS,
-    updatedAt: Date.now(),
+    updatedAt: syncedAt,
   });
-  await AsyncStorage.setItem(REGISTRATION_KEY, JSON.stringify({ uid, tokenKey }));
+  await AsyncStorage.setItem(REGISTRATION_KEY, JSON.stringify({ uid, tokenKey, syncedAt }));
   return 'enabled';
 }
 
 /** Re-register silently on launch only if notification permission was previously granted. */
-export async function registerIfAlreadyAllowed(uid: string): Promise<void> {
-  if (await notificationsAllowed()) await enablePushNotifications(uid);
+export async function registerIfAlreadyAllowed(uid: string, force = false): Promise<void> {
+  if (await notificationsAllowed()) await enablePushNotifications(uid, { skipIfRecent: !force });
 }
 
 /** Remove this app installation's token after sign-out to avoid sending alerts to the wrong account. */
 export async function unregisterPushNotifications(): Promise<void> {
   const registration = await getLocalRegistration();
-  if (!registration) return;
-  if (!USE_MOCK && Platform.OS !== 'web') {
+  if (registration && !USE_MOCK && Platform.OS !== 'web') {
     await removeRegistration(registration);
   }
   await AsyncStorage.removeItem(REGISTRATION_KEY);
+  await AsyncStorage.removeItem(LOCALE_SYNC_KEY);
 }
 
 export async function readNotificationSettings(
@@ -162,8 +176,12 @@ export async function saveNotificationSettings(
 
 export async function saveNotificationLocale(uid: string, language: LanguagePref): Promise<void> {
   if (USE_MOCK || Platform.OS === 'web') return;
+  const locale = language === 'system' ? deviceLanguage() : language;
+  const tag = `${uid}:${locale}`;
+  const last = await AsyncStorage.getItem(LOCALE_SYNC_KEY).catch(() => null);
+  if (last === tag) return;
   const { db } = getFirebase();
   const { ref, set } = getDatabaseApi();
-  const locale = language === 'system' ? deviceLanguage() : language;
   await set(ref(db, `users/${uid}/notificationLocale`), locale);
+  await AsyncStorage.setItem(LOCALE_SYNC_KEY, tag).catch(() => undefined);
 }

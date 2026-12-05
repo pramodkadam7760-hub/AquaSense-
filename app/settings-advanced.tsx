@@ -120,7 +120,8 @@ function SensorDiagram({
 export default function AdvancedSettingsScreen() {
   const { t, i18n } = useTranslation();
   const { colors, typography } = useTheme();
-  const now = useNow(1000);
+  const [showDiag, setShowDiag] = useState(false);
+  const now = useNow(showDiag ? 1000 : 15_000);
   const { deviceId } = useSelectedDevice();
   const { state } = useDeviceState(deviceId);
   const { config, save } = useDeviceConfig(deviceId);
@@ -128,7 +129,6 @@ export default function AdvancedSettingsScreen() {
   const [errors, setErrors] = useState<FieldErrors>({});
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
-  const [showDiag, setShowDiag] = useState(false);
   // "Reset tank setup": the controller's factory reset (keeps sensor pairing, Wi-Fi and login)
   const { send, pending } = useCommand(deviceId);
   const [confirmReset, setConfirmReset] = useState(false);
