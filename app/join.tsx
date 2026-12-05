@@ -1,7 +1,7 @@
 // Deep-link / QR join target (`/join?id=AQS-XXXXXX&code=XXXXXXXX`).
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
@@ -9,6 +9,7 @@ import { Screen, SubHeader } from '@/components/Screen';
 import { GlassCard } from '@/components/liquid/GlassCard';
 import { AppButton, Muted } from '@/components/ui';
 import { useDeviceActions } from '@/hooks/useDevices';
+import i18n from '@/i18n';
 import { CLAIM_CODE_RE, DEVICE_ID_RE, normalizeClaimCode } from '@/lib/validation';
 import { errorCode } from '@/services';
 import { useAppStore } from '@/store/appStore';
@@ -32,43 +33,41 @@ export default function JoinSharedTankScreen() {
 
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const ranKey = useRef('');
 
   useEffect(() => {
     setPendingJoin(null);
   }, [setPendingJoin]);
 
+  const deviceId = parsed?.deviceId ?? null;
+  const inviteCode = parsed?.code ?? null;
+
   useEffect(() => {
-    if (!parsed) return;
-    const key = `${parsed.deviceId}:${parsed.code}:${attempt}`;
-    if (ranKey.current === key) return;
-    ranKey.current = key;
+    if (!deviceId || !inviteCode) return;
 
     let cancelled = false;
-    setError(null);
     void (async () => {
       try {
-        await joinSharedDevice(parsed.deviceId, parsed.code);
+        await joinSharedDevice(deviceId, inviteCode);
         if (cancelled) return;
-        selectDevice(parsed.deviceId);
-        showToast(t('share.joined', { id: parsed.deviceId }), 'success');
+        selectDevice(deviceId);
+        showToast(i18n.t('share.joined', { id: deviceId }), 'success');
         router.replace('/');
       } catch (e) {
         if (cancelled) return;
         const code = errorCode(e);
         if (code === 'already_owned') {
-          selectDevice(parsed.deviceId);
+          selectDevice(deviceId);
           router.replace('/');
           return;
         }
-        setError(t(`errors.${code}`));
+        setError(i18n.t(`errors.${code}`));
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [attempt, joinSharedDevice, parsed, selectDevice, t]);
+  }, [attempt, deviceId, inviteCode, joinSharedDevice, selectDevice]);
 
   return (
     <Screen header={<SubHeader title={t('share.joinTitle')} />} offlineBanner={false}>
@@ -99,7 +98,10 @@ export default function JoinSharedTankScreen() {
             <View style={styles.btns}>
               <AppButton
                 label={t('share.retryJoin')}
-                onPress={() => setAttempt((a) => a + 1)}
+                onPress={() => {
+                  setError(null);
+                  setAttempt((a) => a + 1);
+                }}
               />
               <AppButton
                 variant="outline"

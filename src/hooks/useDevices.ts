@@ -97,17 +97,19 @@ export function useShareInvite(deviceId: string | null): {
   return { invite: value, loading };
 }
 
+const DEVICE_ACTIONS = {
+  claimDevice: deviceService.claimDevice.bind(deviceService),
+  updateDeviceInfo: deviceService.updateDeviceInfo.bind(deviceService),
+  removeDevice: deviceService.removeDevice.bind(deviceService),
+  activateSetup: deviceService.activateSetup.bind(deviceService),
+  joinSharedDevice: deviceService.joinSharedDevice.bind(deviceService),
+  leaveSharedDevice: deviceService.leaveSharedDevice.bind(deviceService),
+  createShareInvite: deviceService.createShareInvite.bind(deviceService),
+  revokeShareInvite: deviceService.revokeShareInvite.bind(deviceService),
+  updateMemberRole: deviceService.updateMemberRole.bind(deviceService),
+  removeMember: deviceService.removeMember.bind(deviceService),
+};
+
 export function useDeviceActions() {
-  return {
-    claimDevice: deviceService.claimDevice.bind(deviceService),
-    updateDeviceInfo: deviceService.updateDeviceInfo.bind(deviceService),
-    removeDevice: deviceService.removeDevice.bind(deviceService),
-    activateSetup: deviceService.activateSetup.bind(deviceService),
-    joinSharedDevice: deviceService.joinSharedDevice.bind(deviceService),
-    leaveSharedDevice: deviceService.leaveSharedDevice.bind(deviceService),
-    createShareInvite: deviceService.createShareInvite.bind(deviceService),
-    revokeShareInvite: deviceService.revokeShareInvite.bind(deviceService),
-    updateMemberRole: deviceService.updateMemberRole.bind(deviceService),
-    removeMember: deviceService.removeMember.bind(deviceService),
-  };
+  return DEVICE_ACTIONS;
 }
