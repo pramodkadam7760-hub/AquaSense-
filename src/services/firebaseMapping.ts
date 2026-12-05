@@ -10,13 +10,16 @@ import type {
   DeviceConfig,
   DeviceEvent,
   DeviceInfo,
+  DeviceMember,
   LevelLog,
   DeviceState,
   EventType,
   Fault,
   FirmwareRelease,
+  MemberRole,
   RejectReason,
   Schedule,
+  ShareInvite,
   StopReason,
 } from '@/types/aquasense';
 import type { AuthErrorCode } from './AuthService';
@@ -367,10 +370,82 @@ export function releaseUpdates(uid: string, deviceId: string): Record<string, un
     [`${d}/info/pumpWatts`]: null,
     [`${d}/info/pricePaise`]: null,
     [`${d}/claim/${uid}`]: null,
+    [`${d}/shareInvite`]: null,
+    [`${d}/members`]: null,
     [`${d}/public/claimed`]: false,
     [`${d}/schedules`]: null,
     [`${d}/events`]: null,
     [`${d}/levels`]: null,
+    [`users/${uid}/devices/${deviceId}`]: null,
+  };
+}
+
+const SHARE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** Generates an 8-char share code whose 1st char hints the role (`C` vs `V`). */
+export function generateShareCode(role: MemberRole): string {
+  let code = role === 'view' ? 'V' : 'C';
+  for (let i = 0; i < 7; i++) {
+    code += SHARE_ALPHABET[Math.floor(Math.random() * SHARE_ALPHABET.length)];
+  }
+  return code;
+}
+
+export function parseMemberRole(v: unknown): MemberRole | null {
+  return v === 'control' || v === 'view' ? v : null;
+}
+
+export function parseShareInvite(v: unknown): ShareInvite | null {
+  if (!isObject(v)) return null;
+  const role = parseMemberRole(v.role);
+  if (typeof v.code !== 'string' || v.code.length !== 8 || !role) return null;
+  const createdAt = typeof v.createdAt === 'number' ? v.createdAt : 0;
+  return { code: v.code, role, createdAt };
+}
+
+export function parseMembers(v: unknown): DeviceMember[] {
+  if (!isObject(v)) return [];
+  const out: DeviceMember[] = [];
+  for (const [uid, raw] of Object.entries(v)) {
+    if (!isObject(raw)) continue;
+    const role = parseMemberRole(raw.role);
+    if (!role) continue;
+    const joinedAt = typeof raw.joinedAt === 'number' ? raw.joinedAt : 0;
+    const email = typeof raw.email === 'string' && raw.email.trim() ? raw.email.trim() : undefined;
+    const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : undefined;
+    out.push(compact({ uid, role, email, name, joinedAt }));
+  }
+  return out.sort((a, b) => a.joinedAt - b.joinedAt);
+}
+
+/** Atomic multi-location update for a family member joining via an owner's share code. */
+export function joinSharedUpdates(
+  uid: string,
+  deviceId: string,
+  shareCode: string,
+  role: MemberRole,
+  email: string | null | undefined,
+  name: string | null | undefined,
+  ts: unknown,
+): Record<string, unknown> {
+  const d = `devices/${deviceId}`;
+  const member: Record<string, unknown> = { role, joinedAt: ts };
+  const e = email?.trim().slice(0, 120);
+  const n = name?.trim().slice(0, 80);
+  if (e) member.email = e;
+  if (n) member.name = n;
+  return {
+    [`${d}/claim/${uid}`]: shareCode,
+    [`${d}/members/${uid}`]: member,
+    [`users/${uid}/devices/${deviceId}`]: true,
+  };
+}
+
+/** Multi-location update for a member leaving a shared tank. */
+export function leaveSharedUpdates(uid: string, deviceId: string): Record<string, unknown> {
+  return {
+    [`devices/${deviceId}/members/${uid}`]: null,
+    [`devices/${deviceId}/claim/${uid}`]: null,
     [`users/${uid}/devices/${deviceId}`]: null,
   };
 }

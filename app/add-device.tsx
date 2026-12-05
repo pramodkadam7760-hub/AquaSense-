@@ -26,7 +26,7 @@ import { rememberHotspotKey } from '@/services/controllerWifi';
 import { useAppStore } from '@/store/appStore';
 import { font, useTheme } from '@/theme';
 
-type Step = 'scan' | 'manual' | 'details' | 'wifi';
+type Step = 'scan' | 'manual' | 'join' | 'details' | 'wifi';
 const PRESETS = ['500', '1000', '1500', '2000'] as const;
 const WAIT_TIMEOUT_MS = 5 * 60 * 1000;
 const FRAME = 230;
@@ -85,7 +85,7 @@ export default function AddDeviceScreen() {
   const { setupDeviceId } = useLocalSearchParams<{ setupDeviceId?: string }>();
   const existingId =
     typeof setupDeviceId === 'string' && DEVICE_ID_RE.test(setupDeviceId) ? setupDeviceId : '';
-  const { claimDevice } = useDeviceActions();
+  const { claimDevice, joinSharedDevice } = useDeviceActions();
   const selectDevice = useAppStore((s) => s.setSelectedDevice);
   const [permission, requestPermission] = useCameraPermissions();
 
@@ -141,6 +141,27 @@ export default function AddDeviceScreen() {
     setStep('details');
   };
 
+  const doJoinShared = async () => {
+    const id = deviceId.trim().toUpperCase();
+    const errs: typeof fieldErrors = {};
+    if (!DEVICE_ID_RE.test(id)) errs.deviceId = t('validation.deviceIdFormat');
+    const code = normalizeClaimCode(claim);
+    if (!CLAIM_CODE_RE.test(code)) errs.claim = t('validation.claimCodeFormat');
+    setFieldErrors(errs);
+    if (errs.deviceId || errs.claim) return;
+    setClaimError(null);
+    setClaiming(true);
+    try {
+      await joinSharedDevice(id, code);
+      selectDevice(id);
+      router.dismissTo('/');
+    } catch (e) {
+      setClaimError(t(`errors.${errorCode(e)}`));
+    } finally {
+      setClaiming(false);
+    }
+  };
+
   // ---- A2 / A3 claim
   const litres = preset === 'custom' ? Number(custom) : Number(preset);
   const doClaim = async () => {
@@ -186,11 +207,13 @@ export default function AddDeviceScreen() {
       ? t('addDevice.wifiTitle')
       : step === 'details'
         ? t('addDevice.detailsTitle')
-        : t('addDevice.scanTitle');
+        : step === 'join'
+          ? t('share.joinTitle')
+          : t('addDevice.scanTitle');
 
   return (
     <Screen header={<SubHeader title={title} />}>
-      <Steps active={stepIndex} />
+      {step !== 'join' && <Steps active={stepIndex} />}
 
       {step === 'scan' &&
         (permission?.granted ? (
@@ -229,7 +252,60 @@ export default function AddDeviceScreen() {
             label={t('addDevice.manualEntry')}
             onPress={() => setStep('manual')}
           />
+          <AppButton
+            variant="ghost"
+            icon="account-multiple-plus-outline"
+            label={t('share.joinTank')}
+            onPress={() => {
+              setFieldErrors({});
+              setClaimError(null);
+              setStep('join');
+            }}
+          />
         </>
+      )}
+
+      {step === 'join' && (
+        <GlassCard style={styles.gap}>
+          <Muted>{t('share.joinBody')}</Muted>
+          <TextField
+            label={t('addDevice.deviceIdLabel')}
+            placeholder={t('addDevice.deviceIdPlaceholder')}
+            value={deviceId}
+            onChangeText={setDeviceId}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            error={fieldErrors.deviceId}
+          />
+          <TextField
+            label={t('share.codeLabel')}
+            placeholder={t('addDevice.claimCodePlaceholder')}
+            value={claim}
+            onChangeText={(v) => setClaim(normalizeClaimCode(v).slice(0, 8))}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            autoComplete="off"
+            maxLength={8}
+            error={fieldErrors.claim}
+          />
+          <FieldMessage text={claimError} />
+          <AppButton
+            label={claiming ? t('share.joining') : t('share.joinButton')}
+            loading={claiming}
+            onPress={() => void doJoinShared()}
+          />
+          <AppButton
+            variant="ghost"
+            icon="qrcode-scan"
+            label={t('addDevice.scanInstead')}
+            onPress={() => {
+              scanLock.current = false;
+              setFieldErrors({});
+              setClaimError(null);
+              setStep('scan');
+            }}
+          />
+        </GlassCard>
       )}
 
       {step === 'manual' && (

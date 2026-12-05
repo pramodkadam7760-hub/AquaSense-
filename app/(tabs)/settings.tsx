@@ -44,10 +44,11 @@ export default function SettingsScreen() {
   const tint = { color: colors.section.more, bg: colors.sectionSoft.more };
   const now = useNow(15_000);
   const { signOut, deleteAccount } = useAuth();
-  const { deviceId, info } = useSelectedDevice();
+  const { deviceId, info, role } = useSelectedDevice();
+  const isOwner = role === 'owner';
   const { state } = useDeviceState(deviceId);
   const { config, save } = useDeviceConfig(deviceId);
-  const { updateDeviceInfo, removeDevice } = useDeviceActions();
+  const { updateDeviceInfo, removeDevice, leaveSharedDevice } = useDeviceActions();
   const themePref = useAppStore((s) => s.themePref);
   const setThemePref = useAppStore((s) => s.setThemePref);
   const language = useAppStore((s) => s.language);
@@ -140,9 +141,9 @@ export default function SettingsScreen() {
   };
 
   // ---- sheets
-  const [confirm, setConfirm] = useState<'advanced' | 'remove' | 'logout' | 'deleteAccount' | null>(
-    null,
-  );
+  const [confirm, setConfirm] = useState<
+    'advanced' | 'remove' | 'leave' | 'logout' | 'deleteAccount' | null
+  >(null);
   const [deleting, setDeleting] = useState(false);
 
   // App-store requirement: delete the account from inside the app.
@@ -176,6 +177,16 @@ export default function SettingsScreen() {
       showToast(t(`errors.${errorCode(e)}`), 'error');
     }
   };
+  const doLeave = async () => {
+    setConfirm(null);
+    if (!deviceId) return;
+    try {
+      await leaveSharedDevice(deviceId);
+      showToast(t('share.leftTank'), 'info');
+    } catch (e) {
+      showToast(t(`errors.${errorCode(e)}`), 'error');
+    }
+  };
 
   const languageOptions: { value: LanguagePref; label: string }[] = [
     { value: 'system', label: t('settings.languageSystem') },
@@ -195,9 +206,12 @@ export default function SettingsScreen() {
       {info && deviceId && (
         <GlassCard enter={0} style={styles.gap}>
           <Pressable
-            onPress={() => (editing ? closeEdit() : setEditing(true))}
-            accessibilityRole="button"
-            accessibilityLabel={`${info.name}, ${info.tankLitres} L, ${t('settings.editTank')}`}
+            onPress={() => isOwner && (editing ? closeEdit() : setEditing(true))}
+            disabled={!isOwner}
+            accessibilityRole={isOwner ? 'button' : 'header'}
+            accessibilityLabel={
+              isOwner ? `${info.name}, ${info.tankLitres} L, ${t('settings.editTank')}` : info.name
+            }
             style={styles.tankRow}
           >
             <IconTile
@@ -212,19 +226,24 @@ export default function SettingsScreen() {
               </Text>
               <Text style={[typography.caption, { color: colors.textMuted }]}>
                 {t('home.litres', { n: info.tankLitres.toLocaleString('en-IN') })}
+                {!isOwner
+                  ? ` · ${role === 'control' ? t('share.sharedControl') : t('share.sharedView')}`
+                  : ''}
               </Text>
             </View>
             <View
               style={[styles.dot, { backgroundColor: online ? colors.success : colors.offline }]}
               accessibilityLabel={online ? t('home.statusOnline') : t('home.statusOffline')}
             />
-            <MaterialCommunityIcons
-              name={editing ? 'chevron-up' : 'pencil-outline'}
-              size={20}
-              color={colors.textMuted}
-            />
+            {isOwner && (
+              <MaterialCommunityIcons
+                name={editing ? 'chevron-up' : 'pencil-outline'}
+                size={20}
+                color={colors.textMuted}
+              />
+            )}
           </Pressable>
-          {editing && (
+          {isOwner && editing && (
             <>
               <TextField
                 label={t('settings.name')}
@@ -251,7 +270,7 @@ export default function SettingsScreen() {
         </GlassCard>
       )}
 
-      {info && deviceId && (
+      {info && deviceId && isOwner && (
         <GlassCard enter={1} style={editingPump ? styles.gap : styles.list}>
           <Row
             tint={tint}
@@ -279,7 +298,7 @@ export default function SettingsScreen() {
         </GlassCard>
       )}
 
-      {deviceId && state?.setupDone === false && (
+      {deviceId && isOwner && state?.setupDone === false && (
         <GlassCard enter={1} style={styles.gap}>
           <Text style={[typography.bodyStrong, { color: colors.text }]}>
             {t('setup.finishTitle')}
@@ -295,7 +314,7 @@ export default function SettingsScreen() {
         </GlassCard>
       )}
 
-      {!config && deviceId && state?.setupDone !== false && (
+      {!config && deviceId && isOwner && state?.setupDone !== false && (
         <GlassCard enter={1} style={styles.waiting}>
           <MaterialCommunityIcons name="timer-sand" size={24} color={colors.textMuted} />
           <View style={styles.flex}>
@@ -309,7 +328,7 @@ export default function SettingsScreen() {
         </GlassCard>
       )}
 
-      {config && (
+      {config && isOwner && (
         <GlassCard enter={1} style={styles.gap}>
           <View style={[styles.levels, compact && styles.levelsCompact]}>
             <FlatTank
@@ -353,7 +372,7 @@ export default function SettingsScreen() {
       )}
 
       <GlassCard enter={2} style={styles.list}>
-        {config && (
+        {config && isOwner && (
           <SwitchRow
             tint={tint}
             icon="autorenew"
@@ -368,7 +387,15 @@ export default function SettingsScreen() {
           label={t('settings.notifications')}
           onPress={() => router.push('/notifications-settings')}
         />
-        {deviceId && (
+        {deviceId && isOwner && (
+          <Row
+            tint={tint}
+            icon="account-multiple-plus-outline"
+            label={t('share.title')}
+            onPress={() => router.push('/share-device')}
+          />
+        )}
+        {deviceId && isOwner && (
           <Row
             tint={tint}
             icon="tune-vertical"
@@ -376,7 +403,7 @@ export default function SettingsScreen() {
             onPress={() => setConfirm('advanced')}
           />
         )}
-        {deviceId && !USE_MOCK && (
+        {deviceId && isOwner && !USE_MOCK && (
           <Row
             tint={tint}
             icon="wifi"
@@ -431,8 +458,8 @@ export default function SettingsScreen() {
             tint={tint}
             icon="trash-can-outline"
             danger
-            label={t('settings.removeDevice')}
-            onPress={() => setConfirm('remove')}
+            label={isOwner ? t('settings.removeDevice') : t('share.leaveTank')}
+            onPress={() => setConfirm(isOwner ? 'remove' : 'leave')}
           />
         )}
         <Row
@@ -480,6 +507,15 @@ export default function SettingsScreen() {
         variant="danger"
         onCancel={() => setConfirm(null)}
         onConfirm={() => void doRemove()}
+      />
+      <ConfirmSheet
+        visible={confirm === 'leave'}
+        title={t('share.leaveTitle')}
+        message={t('share.leaveBody', { name: info?.name ?? '' })}
+        confirmLabel={t('share.leaveConfirm')}
+        variant="danger"
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => void doLeave()}
       />
       <ConfirmSheet
         visible={confirm === 'logout'}

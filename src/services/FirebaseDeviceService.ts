@@ -36,12 +36,16 @@ import type {
   DeviceEvent,
   DeviceInfo,
   DeviceInfoPatch,
+  DeviceMember,
+  DeviceRole,
   LevelLog,
   DeviceState,
   DeviceSummary,
   FirmwareRelease,
+  MemberRole,
   Schedule,
   ScheduleInput,
+  ShareInvite,
   TankSetup,
 } from '@/types/aquasense';
 import { ServiceError, type DeviceService, type Unsubscribe } from './DeviceService';
@@ -49,6 +53,9 @@ import { firebase } from './firebase';
 import {
   claimUpdates,
   commandOutcome,
+  generateShareCode,
+  joinSharedUpdates,
+  leaveSharedUpdates,
   parseConfig,
   parseConfigForEdit,
   parseFirmwareRelease,
@@ -56,8 +63,11 @@ import {
   parseEvents,
   parseInfo,
   parseLevelLog,
+  parseMemberRole,
+  parseMembers,
   parsePublic,
   parseSchedules,
+  parseShareInvite,
   parseState,
   releaseUpdates,
   withoutUndefined,
@@ -97,26 +107,36 @@ export class FirebaseDeviceService implements DeviceService {
   subscribeMyDevices(cb: (devices: DeviceSummary[]) => void): Unsubscribe {
     let stopList: Unsubscribe | null = null;
     const infoSubs = new Map<string, Unsubscribe>();
+    const roleSubs = new Map<string, Unsubscribe>();
     // undefined = still loading, null = not readable / not a tank any more
     const infos = new Map<string, DeviceInfo | null | undefined>();
+    const roles = new Map<string, DeviceRole | null | undefined>();
 
-    // Only report once every tank's details have arrived. Reporting the list while they are still
-    // loading said "no tanks" for a moment, and Home then sent the user to Add tank (seen on every
-    // app start after an update, when nothing is cached yet).
+    // Only report once every tank's details and role have arrived. Reporting the list while they are
+    // still loading said "no tanks" for a moment, and Home then sent the user to Add tank.
     const emit = () => {
       const list: DeviceSummary[] = [];
       for (const [deviceId, info] of infos) {
         if (info === undefined) return;
-        if (info) list.push({ deviceId, info });
+        const role = roles.get(deviceId);
+        if (info && role === undefined) return;
+        if (info && role) list.push({ deviceId, info, role });
       }
       cb(list.sort((a, b) => a.info.name.localeCompare(b.info.name)));
+    };
+    const dropRoleSub = (id: string) => {
+      roleSubs.get(id)?.();
+      roleSubs.delete(id);
     };
     const clear = () => {
       stopList?.();
       stopList = null;
       infoSubs.forEach((u) => u());
       infoSubs.clear();
+      roleSubs.forEach((u) => u());
+      roleSubs.clear();
       infos.clear();
+      roles.clear();
     };
 
     // Re-attach whenever the signed-in user changes.
@@ -134,22 +154,66 @@ export class FirebaseDeviceService implements DeviceService {
             if (!ids.includes(id)) {
               un();
               infoSubs.delete(id);
+              dropRoleSub(id);
               infos.delete(id);
+              roles.delete(id);
             }
           }
           for (const id of ids) {
             if (infoSubs.has(id)) continue;
             infos.set(id, undefined);
+            roles.set(id, undefined);
             infoSubs.set(
               id,
               onValue(
                 ref(firebase.db, dev(id, 'info')),
                 (s) => {
-                  infos.set(id, parseInfo(s.val()));
+                  const info = parseInfo(s.val());
+                  infos.set(id, info);
+                  if (!info) {
+                    dropRoleSub(id);
+                    roles.set(id, null);
+                    emit();
+                    return;
+                  }
+                  if (info.ownerUid === user.uid) {
+                    dropRoleSub(id);
+                    roles.set(id, 'owner');
+                    emit();
+                    return;
+                  }
+                  if (!roleSubs.has(id)) {
+                    roles.set(id, undefined);
+                    roleSubs.set(
+                      id,
+                      onValue(
+                        ref(firebase.db, dev(id, `members/${user.uid}/role`)),
+                        (rs) => {
+                          const r = parseMemberRole(rs.val());
+                          roles.set(id, r);
+                          if (!r) {
+                            void remove(ref(firebase.db, `users/${user.uid}/devices/${id}`)).catch(
+                              () => undefined,
+                            );
+                          }
+                          emit();
+                        },
+                        () => {
+                          roles.set(id, null);
+                          emit();
+                        },
+                      ),
+                    );
+                  }
                   emit();
                 },
                 () => {
                   infos.set(id, null);
+                  dropRoleSub(id);
+                  roles.set(id, null);
+                  void remove(ref(firebase.db, `users/${user.uid}/devices/${id}`)).catch(
+                    () => undefined,
+                  );
                   emit();
                 },
               ),
@@ -243,6 +307,137 @@ export class FirebaseDeviceService implements DeviceService {
     if (!this.online) throw new ServiceError('network');
     try {
       await update(ref(firebase.db), releaseUpdates(this.uid(), deviceId));
+    } catch (e) {
+      throw dbError(e);
+    }
+  }
+
+  // ---- family / multi-user sharing ----------------------------------------
+
+  async joinSharedDevice(deviceId: string, shareCode: string): Promise<void> {
+    const id = deviceId.trim().toUpperCase();
+    if (!DEVICE_ID_RE.test(id)) throw new ServiceError('invalid_device_id');
+    const code = normalizeClaimCode(shareCode);
+    if (!CLAIM_CODE_RE.test(code)) throw new ServiceError('invalid_code');
+    if (!this.online) throw new ServiceError('network');
+    const user = firebase.auth.currentUser;
+    if (!user) throw new ServiceError('unknown');
+
+    let pub: { exists: boolean; claimed: boolean };
+    try {
+      pub = parsePublic((await get(ref(firebase.db, dev(id, 'public')))).val());
+    } catch (e) {
+      throw dbError(e);
+    }
+    if (!pub.exists || !pub.claimed) throw new ServiceError('not_found');
+
+    // Already owner or already joined? (Other users get permission_denied reading /info.)
+    try {
+      const infoSnap = await get(ref(firebase.db, dev(id, 'info')));
+      if (infoSnap.exists()) throw new ServiceError('already_owned');
+    } catch (e) {
+      if (e instanceof ServiceError) throw e;
+    }
+
+    const firstRole: MemberRole = code.startsWith('V') ? 'view' : 'control';
+    const rolesToTry: MemberRole[] =
+      firstRole === 'view' ? ['view', 'control'] : ['control', 'view'];
+
+    let lastErr: unknown;
+    for (const role of rolesToTry) {
+      try {
+        await update(
+          ref(firebase.db),
+          joinSharedUpdates(
+            user.uid,
+            id,
+            code,
+            role,
+            user.email,
+            user.displayName,
+            serverTimestamp(),
+          ),
+        );
+        return;
+      } catch (e) {
+        lastErr = e;
+        if (!/permission/i.test(String((e as { code?: unknown } | null)?.code ?? ''))) {
+          throw dbError(e);
+        }
+      }
+    }
+    if (/permission/i.test(String((lastErr as { code?: unknown } | null)?.code ?? ''))) {
+      throw new ServiceError('invalid_code');
+    }
+    throw dbError(lastErr);
+  }
+
+  async leaveSharedDevice(deviceId: string): Promise<void> {
+    if (!this.online) throw new ServiceError('network');
+    try {
+      await update(ref(firebase.db), leaveSharedUpdates(this.uid(), deviceId));
+    } catch (e) {
+      throw dbError(e);
+    }
+  }
+
+  subscribeMembers(deviceId: string, cb: (members: DeviceMember[]) => void): Unsubscribe {
+    return onValue(
+      ref(firebase.db, dev(deviceId, 'members')),
+      (s) => cb(parseMembers(s.val())),
+      () => cb([]),
+    );
+  }
+
+  subscribeShareInvite(deviceId: string, cb: (invite: ShareInvite | null) => void): Unsubscribe {
+    return onValue(
+      ref(firebase.db, dev(deviceId, 'shareInvite')),
+      (s) => cb(parseShareInvite(s.val())),
+      () => cb(null),
+    );
+  }
+
+  async createShareInvite(deviceId: string, role: MemberRole): Promise<ShareInvite> {
+    if (!this.online) throw new ServiceError('network');
+    const code = generateShareCode(role);
+    const createdAt = Date.now();
+    try {
+      await set(ref(firebase.db, dev(deviceId, 'shareInvite')), {
+        code,
+        role,
+        createdAt: serverTimestamp(),
+      });
+      return { code, role, createdAt };
+    } catch (e) {
+      throw dbError(e);
+    }
+  }
+
+  async revokeShareInvite(deviceId: string): Promise<void> {
+    if (!this.online) throw new ServiceError('network');
+    try {
+      await remove(ref(firebase.db, dev(deviceId, 'shareInvite')));
+    } catch (e) {
+      throw dbError(e);
+    }
+  }
+
+  async updateMemberRole(deviceId: string, memberUid: string, role: MemberRole): Promise<void> {
+    if (!this.online) throw new ServiceError('network');
+    try {
+      await set(ref(firebase.db, dev(deviceId, `members/${memberUid}/role`)), role);
+    } catch (e) {
+      throw dbError(e);
+    }
+  }
+
+  async removeMember(deviceId: string, memberUid: string): Promise<void> {
+    if (!this.online) throw new ServiceError('network');
+    try {
+      await update(ref(firebase.db), {
+        [`devices/${deviceId}/members/${memberUid}`]: null,
+        [`devices/${deviceId}/claim/${memberUid}`]: null,
+      });
     } catch (e) {
       throw dbError(e);
     }

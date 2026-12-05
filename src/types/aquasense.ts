@@ -201,8 +201,26 @@ export interface NotificationPrefs {
 
 // ---- App-side helper types (not stored in Firebase) ----
 
+export type DeviceRole = 'owner' | 'control' | 'view';
+export type MemberRole = 'control' | 'view';
+
+export interface DeviceMember {
+  uid: string;
+  role: MemberRole;
+  email?: string;
+  name?: string;
+  joinedAt: number;
+}
+
+export interface ShareInvite {
+  code: string;
+  role: MemberRole;
+  createdAt: number;
+}
+
 /** Entry for the device list: what `subscribeMyDevices` returns. */
 export interface DeviceSummary {
   deviceId: string;
   info: DeviceInfo;
+  role?: DeviceRole;
 }

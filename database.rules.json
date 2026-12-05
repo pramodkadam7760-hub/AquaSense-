@@ -59,7 +59,7 @@
         },
         "devices": {
           "$deviceId": {
-            ".write": "auth != null && auth.uid === $uid && !root.child('retiredControllers').child($deviceId).exists() && (!newData.exists() || newData.parent().parent().parent().parent().child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid)",
+            ".write": "auth != null && auth.uid === $uid && !root.child('retiredControllers').child($deviceId).exists() && (!newData.exists() || newData.parent().parent().parent().parent().child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid || newData.parent().parent().parent().parent().child('devices').child($deviceId).child('members').child(auth.uid).exists())",
             ".validate": "newData.val() === true"
           }
         }
@@ -68,7 +68,7 @@
     "devices": {
       "$deviceId": {
         "info": {
-          ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && auth.uid === 'device_' + $deviceId)",
+          ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && root.child('devices').child($deviceId).child('members').child(auth.uid).exists()) || (auth != null && auth.uid === 'device_' + $deviceId)",
           "name": {
             ".write": "auth != null && !root.child('retiredControllers').child($deviceId).exists() && (root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid || (newData.parent().child('ownerUid').val() === auth.uid && (!data.parent().child('ownerUid').exists() || data.parent().child('ownerUid').val() === '')))",
             ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40"
@@ -105,16 +105,45 @@
         "claim": {
           ".read": false,
           "$uid": {
-            ".write": "auth != null && auth.uid === $uid && !root.child('retiredControllers').child($deviceId).exists() && (!newData.exists() || newData.parent().parent().child('info/ownerUid').val() === auth.uid)",
+            ".write": "auth != null && !root.child('retiredControllers').child($deviceId).exists() && ((auth.uid === $uid && (!newData.exists() || newData.parent().parent().child('info/ownerUid').val() === auth.uid || newData.parent().parent().child('members').child(auth.uid).exists())) || (!newData.exists() && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid))",
             ".validate": "newData.isString() && newData.val().length === 8"
           }
         },
+        "shareInvite": {
+          ".read": "auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid",
+          ".write": "auth != null && !root.child('retiredControllers').child($deviceId).exists() && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid",
+          ".validate": "!newData.exists() || (newData.hasChildren(['code', 'role', 'createdAt']) && newData.child('code').isString() && newData.child('code').val().length === 8 && (newData.child('role').val() === 'control' || newData.child('role').val() === 'view') && newData.child('createdAt').isNumber())"
+        },
+        "members": {
+          ".read": "auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid",
+          ".write": "auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid && !newData.exists()",
+          "$uid": {
+            ".read": "auth != null && (auth.uid === $uid || root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid)",
+            ".write": "auth != null && ((root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid && (!newData.exists() || data.exists())) || (auth.uid === $uid && (!newData.exists() || (!data.exists() && !root.child('retiredControllers').child($deviceId).exists() && root.child('devices').child($deviceId).child('info/ownerUid').val() !== auth.uid && root.child('devices').child($deviceId).child('shareInvite/code').isString() && newData.parent().parent().child('claim').child(auth.uid).val() === root.child('devices').child($deviceId).child('shareInvite/code').val() && newData.child('role').val() === root.child('devices').child($deviceId).child('shareInvite/role').val()))))",
+            ".validate": "newData.hasChildren(['role', 'joinedAt']) && (newData.child('role').val() === 'control' || newData.child('role').val() === 'view') && newData.child('joinedAt').isNumber()",
+            "role": {
+              ".validate": "newData.val() === 'control' || newData.val() === 'view'"
+            },
+            "joinedAt": {
+              ".validate": "newData.isNumber()"
+            },
+            "email": {
+              ".validate": "newData.isString() && newData.val().length <= 120"
+            },
+            "name": {
+              ".validate": "newData.isString() && newData.val().length <= 80"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
         "state": {
-          ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && auth.uid === 'device_' + $deviceId)",
+          ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && root.child('devices').child($deviceId).child('members').child(auth.uid).exists()) || (auth != null && auth.uid === 'device_' + $deviceId)",
           ".write": "auth != null && auth.uid === 'device_' + $deviceId && !root.child('retiredControllers').child($deviceId).exists()"
         },
         "config": {
-          ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && auth.uid === 'device_' + $deviceId)",
+          ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && root.child('devices').child($deviceId).child('members').child(auth.uid).exists()) || (auth != null && auth.uid === 'device_' + $deviceId)",
           ".write": "auth != null && !root.child('retiredControllers').child($deviceId).exists() && (root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid || auth.uid === 'device_' + $deviceId)",
           ".validate": "newData.hasChildren(['startPct', 'stopPct', 'autoRefill', 'fullCm', 'emptyCm', 'minOffSec', 'maxRunMin', 'updatedAt', 'updatedBy']) && newData.child('stopPct').val() >= newData.child('startPct').val() + 15 && newData.child('emptyCm').val() >= newData.child('fullCm').val() + 20",
           "startPct": {
@@ -153,7 +182,7 @@
           ".write": "auth != null && auth.uid === 'device_' + $deviceId && !root.child('retiredControllers').child($deviceId).exists()"
         },
         "schedules": {
-          ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && auth.uid === 'device_' + $deviceId)",
+          ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && root.child('devices').child($deviceId).child('members').child(auth.uid).exists()) || (auth != null && auth.uid === 'device_' + $deviceId)",
           "$scheduleId": {
             ".write": "auth != null && !root.child('retiredControllers').child($deviceId).exists() && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid",
             ".validate": "newData.hasChildren(['type', 'enabled', 'days', 'updatedAt'])",
@@ -190,16 +219,16 @@
           ".write": "auth != null && !root.child('retiredControllers').child($deviceId).exists() && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid && !newData.exists()"
         },
         "commands": {
-          ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && auth.uid === 'device_' + $deviceId)",
+          ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && root.child('devices').child($deviceId).child('members').child(auth.uid).exists()) || (auth != null && auth.uid === 'device_' + $deviceId)",
           "$commandId": {
-            ".write": "(!root.child('retiredControllers').child($deviceId).exists()) && ((auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid && !data.exists() && newData.child('status').val() === 'pending' && newData.child('by').val() === auth.uid && newData.child('at').val() === now) || (auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid && data.exists() && !newData.exists() && data.child('status').val() === 'pending' && data.child('by').val() === auth.uid) || (auth != null && auth.uid === 'device_' + $deviceId))",
+            ".write": "(!root.child('retiredControllers').child($deviceId).exists()) && ((auth != null && (root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid || (root.child('devices').child($deviceId).child('members').child(auth.uid).child('role').val() === 'control' && (newData.child('cmd').val() === 'motor_on' || newData.child('cmd').val() === 'motor_off' || newData.child('cmd').val() === 'reset_fault'))) && !data.exists() && newData.child('status').val() === 'pending' && newData.child('by').val() === auth.uid && newData.child('at').val() === now) || (auth != null && (root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid || root.child('devices').child($deviceId).child('members').child(auth.uid).child('role').val() === 'control') && data.exists() && !newData.exists() && data.child('status').val() === 'pending' && data.child('by').val() === auth.uid) || (auth != null && auth.uid === 'device_' + $deviceId))",
             "cmd": {
               ".validate": "newData.val() === 'motor_on' || newData.val() === 'motor_off' || newData.val() === 'reset_fault' || newData.val() === 'activate' || newData.val() === 'factory_reset' || newData.val() === 'update_firmware'"
             }
           }
         },
         "events": {
-          ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && auth.uid === 'device_' + $deviceId)",
+          ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && root.child('devices').child($deviceId).child('members').child(auth.uid).exists()) || (auth != null && auth.uid === 'device_' + $deviceId)",
           ".write": "auth != null && !root.child('retiredControllers').child($deviceId).exists() && (auth.uid === 'device_' + $deviceId || (root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid && !newData.exists()))",
           ".indexOn": [
             "at"
@@ -213,7 +242,7 @@
           }
         },
         "levels": {
-          ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && auth.uid === 'device_' + $deviceId)",
+          ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && root.child('devices').child($deviceId).child('members').child(auth.uid).exists()) || (auth != null && auth.uid === 'device_' + $deviceId)",
           ".write": "auth != null && !root.child('retiredControllers').child($deviceId).exists() && (auth.uid === 'device_' + $deviceId || (root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid && !newData.exists()))",
           "$date": {
             ".validate": "$date.matches(/^20[0-9][0-9]-[01][0-9]-[0-3][0-9]$/)",

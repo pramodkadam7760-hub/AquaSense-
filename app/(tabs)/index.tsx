@@ -104,7 +104,7 @@ export default function HomeScreen() {
     pull.value = Math.max(0, -e.contentOffset.y);
   });
 
-  const { devices, loading, deviceId, info, select } = useSelectedDevice();
+  const { devices, loading, deviceId, info, role, select } = useSelectedDevice();
   const { state } = useDeviceState(deviceId, refreshKey);
   const { config, save: saveConfig } = useDeviceConfig(deviceId, refreshKey);
   const { schedules } = useSchedules(deviceId);
@@ -344,7 +344,21 @@ export default function HomeScreen() {
             </GlassCard>
           )}
 
-          <MotorButton deviceId={deviceId} state={state} config={config} />
+          {role === 'view' ? (
+            <GlassCard style={styles.forecast} enter={1}>
+              <IconTile name="eye-outline" size={40} />
+              <View style={styles.flex}>
+                <Text style={[typography.bodyStrong, { color: colors.text }]}>
+                  {t('share.viewOnlyTitle')}
+                </Text>
+                <Text style={[typography.caption, { color: colors.textMuted }]}>
+                  {t('share.viewOnlyBody')}
+                </Text>
+              </View>
+            </GlassCard>
+          ) : (
+            <MotorButton deviceId={deviceId} state={state} config={config} />
+          )}
 
           {forecast && (
             <GlassCard style={styles.forecast} enter={1}>
@@ -419,15 +433,27 @@ export default function HomeScreen() {
           )}
 
           <GlassCard style={styles.rows} enter={2}>
-            <SwitchRow
-              icon="autorenew"
-              label={t('home.autoRefillRow')}
-              value={autoRefill}
-              onValueChange={(v) => {
-                saveConfig({ autoRefill: v }).catch(() => showToast(t('errors.unknown'), 'error'));
-              }}
-              divider={false}
-            />
+            {role === 'owner' ? (
+              <SwitchRow
+                icon="autorenew"
+                label={t('home.autoRefillRow')}
+                value={autoRefill}
+                onValueChange={(v) => {
+                  saveConfig({ autoRefill: v }).catch(() => showToast(t('errors.unknown'), 'error'));
+                }}
+                divider={false}
+              />
+            ) : (
+              <View style={styles.forecast}>
+                <IconTile name="autorenew" size={36} />
+                <Text style={[typography.bodyStrong, styles.flex, { color: colors.text }]}>
+                  {t('home.autoRefillRow')}
+                </Text>
+                <Text style={[typography.bodyStrong, { color: colors.textMuted }]}>
+                  {autoRefill ? t('common.on') : t('common.off')}
+                </Text>
+              </View>
+            )}
             <Text style={[typography.caption, styles.autoSub, { color: colors.textMuted }]}>
               {t('home.autoLine', { start: startPct, stop: stopPct })}
             </Text>

@@ -47,7 +47,7 @@ export default function HistoryScreen() {
       : t('time.durMin', { n: minutes });
   const { colors, typography } = useTheme();
   const now = useNow(60_000);
-  const { deviceId, info } = useSelectedDevice();
+  const { deviceId, info, role } = useSelectedDevice();
   const { state } = useDeviceState(deviceId);
   const { config } = useDeviceConfig(deviceId);
   const { events, clear } = useEvents(deviceId);
@@ -217,7 +217,7 @@ export default function HistoryScreen() {
         ]}
       />
 
-      {deviceId && events.length > 0 && (
+      {deviceId && role === 'owner' && events.length > 0 && (
         <View style={styles.clearRow}>
           <Pressable
             onPress={() => !clearing && setConfirmClear(true)}

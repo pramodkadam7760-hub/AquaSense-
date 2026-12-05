@@ -3,14 +3,19 @@ import {
   claimUpdates,
   commandOutcome,
   functionsErrorCode,
+  generateShareCode,
+  joinSharedUpdates,
+  leaveSharedUpdates,
   parseConfig,
   parseConfigForEdit,
   parseDeviceIds,
   parseFirmwareRelease,
   parseEvents,
   parseInfo,
+  parseMembers,
   parsePublic,
   parseSchedules,
+  parseShareInvite,
   parseState,
   parseLevelLog,
   releaseUpdates,
@@ -164,6 +169,8 @@ describe('claim / release updates', () => {
     expect(r['devices/AQS-0A1B2C/info/pumpWatts']).toBeNull();
     expect(r['devices/AQS-0A1B2C/levels']).toBeNull();
     expect(r['devices/AQS-0A1B2C/info/pricePaise']).toBeNull();
+    expect(r['devices/AQS-0A1B2C/shareInvite']).toBeNull();
+    expect(r['devices/AQS-0A1B2C/members']).toBeNull();
     expect(Object.keys(r)).not.toContain('devices/AQS-0A1B2C/config');
   });
 });
@@ -224,5 +231,61 @@ describe('parseLevelLog', () => {
       }),
     ).toEqual({ '2026-12-04': { '06': 82, '07': 80 } });
     expect(parseLevelLog(null)).toEqual({});
+  });
+});
+
+describe('family sharing helpers', () => {
+  it('generates 8-char codes prefixed with C or V matching role', () => {
+    const c = generateShareCode('control');
+    const v = generateShareCode('view');
+    expect(c).toHaveLength(8);
+    expect(v).toHaveLength(8);
+    expect(c[0]).toBe('C');
+    expect(v[0]).toBe('V');
+  });
+
+  it('parses shareInvite safely and rejects malformed entries', () => {
+    expect(parseShareInvite({ code: 'C2345678', role: 'control', createdAt: 10 })).toEqual({
+      code: 'C2345678',
+      role: 'control',
+      createdAt: 10,
+    });
+    expect(parseShareInvite({ code: 'SHORT', role: 'view', createdAt: 10 })).toBeNull();
+    expect(parseShareInvite({ code: 'C2345678', role: 'owner', createdAt: 10 })).toBeNull();
+    expect(parseShareInvite(null)).toBeNull();
+  });
+
+  it('parses members sorted by joinedAt and strips invalid entries', () => {
+    expect(
+      parseMembers({
+        u2: { role: 'view', joinedAt: 200, email: ' b@x.com ', name: ' Mom ' },
+        u1: { role: 'control', joinedAt: 100 },
+        bad: { role: 'admin', joinedAt: 50 },
+      }),
+    ).toEqual([
+      { uid: 'u1', role: 'control', joinedAt: 100 },
+      { uid: 'u2', role: 'view', email: 'b@x.com', name: 'Mom', joinedAt: 200 },
+    ]);
+  });
+
+  it('builds atomic join and leave updates', () => {
+    const ts = { '.sv': 'timestamp' };
+    expect(
+      joinSharedUpdates('u2', 'AQS-0A1B2C', 'C2345678', 'control', 'fam@x.com', 'Dad', ts),
+    ).toEqual({
+      'devices/AQS-0A1B2C/claim/u2': 'C2345678',
+      'devices/AQS-0A1B2C/members/u2': {
+        role: 'control',
+        joinedAt: ts,
+        email: 'fam@x.com',
+        name: 'Dad',
+      },
+      'users/u2/devices/AQS-0A1B2C': true,
+    });
+    expect(leaveSharedUpdates('u2', 'AQS-0A1B2C')).toEqual({
+      'devices/AQS-0A1B2C/members/u2': null,
+      'devices/AQS-0A1B2C/claim/u2': null,
+      'users/u2/devices/AQS-0A1B2C': null,
+    });
   });
 });

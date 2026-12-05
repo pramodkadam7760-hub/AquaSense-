@@ -91,6 +91,7 @@ export default function RootLayout() {
             <Stack.Screen name="controller-wifi" />
             <Stack.Screen name="schedule-edit" />
             <Stack.Screen name="settings-advanced" />
+            <Stack.Screen name="share-device" />
             <Stack.Screen name="notifications-settings" />
             <Stack.Screen name="usage" />
             <Stack.Screen name="about" />

@@ -17,15 +17,19 @@ import type {
   DeviceConfig,
   DeviceEvent,
   DeviceInfoPatch,
+  DeviceMember,
   LevelLog,
   DeviceState,
   DeviceSummary,
   FirmwareRelease,
   Fault,
+  MemberRole,
   Schedule,
   ScheduleInput,
+  ShareInvite,
   TankSetup,
 } from '@/types/aquasense';
+import { generateShareCode } from './firebaseMapping';
 import {
   CLAIM_CODE_RE,
   normalizeClaimCode,
@@ -239,7 +243,11 @@ export class MockDeviceService implements DeviceService, MockDebugApi {
   // ---- snapshots ---------------------------------------------------------
 
   private summaries(): DeviceSummary[] {
-    return [...this.worlds.values()].map((w) => ({ deviceId: w.deviceId, info: { ...w.info } }));
+    return [...this.worlds.values()].map((w) => ({
+      deviceId: w.deviceId,
+      info: { ...w.info },
+      role: 'owner' as const,
+    }));
   }
 
   private stateOf(id: string): DeviceState | null {
@@ -458,6 +466,80 @@ export class MockDeviceService implements DeviceService, MockDebugApi {
     const w = this.world(deviceId);
     clearSimEvents(w);
     this.flush(w);
+  }
+
+  private shareInvites = new Map<string, ShareInvite | null>();
+  private membersMap = new Map<string, DeviceMember[]>();
+  private memberListeners = new Map<string, Set<(m: DeviceMember[]) => void>>();
+  private inviteListeners = new Map<string, Set<(i: ShareInvite | null) => void>>();
+
+  async joinSharedDevice(deviceId: string, shareCode: string): Promise<void> {
+    await delay(250);
+    const id = deviceId.trim().toUpperCase();
+    if (!DEVICE_ID_RE.test(id)) throw new ServiceError('invalid_device_id');
+    const code = normalizeClaimCode(shareCode);
+    if (!CLAIM_CODE_RE.test(code) || code === '00000000') throw new ServiceError('invalid_code');
+    throw new ServiceError('not_found');
+  }
+
+  async leaveSharedDevice(deviceId: string): Promise<void> {
+    await this.removeDevice(deviceId);
+  }
+
+  subscribeMembers(deviceId: string, cb: (members: DeviceMember[]) => void): Unsubscribe {
+    let set = this.memberListeners.get(deviceId);
+    if (!set) {
+      set = new Set();
+      this.memberListeners.set(deviceId, set);
+    }
+    set.add(cb);
+    cb([...(this.membersMap.get(deviceId) ?? [])]);
+    return () => {
+      set?.delete(cb);
+    };
+  }
+
+  subscribeShareInvite(deviceId: string, cb: (invite: ShareInvite | null) => void): Unsubscribe {
+    let set = this.inviteListeners.get(deviceId);
+    if (!set) {
+      set = new Set();
+      this.inviteListeners.set(deviceId, set);
+    }
+    set.add(cb);
+    cb(this.shareInvites.get(deviceId) ?? null);
+    return () => {
+      set?.delete(cb);
+    };
+  }
+
+  async createShareInvite(deviceId: string, role: MemberRole): Promise<ShareInvite> {
+    await delay(200);
+    const invite: ShareInvite = { code: generateShareCode(role), role, createdAt: Date.now() };
+    this.shareInvites.set(deviceId, invite);
+    this.inviteListeners.get(deviceId)?.forEach((cb) => cb(invite));
+    return invite;
+  }
+
+  async revokeShareInvite(deviceId: string): Promise<void> {
+    await delay(150);
+    this.shareInvites.set(deviceId, null);
+    this.inviteListeners.get(deviceId)?.forEach((cb) => cb(null));
+  }
+
+  async updateMemberRole(deviceId: string, memberUid: string, role: MemberRole): Promise<void> {
+    await delay(150);
+    const list = (this.membersMap.get(deviceId) ?? []).map((m) =>
+      m.uid === memberUid ? { ...m, role } : m,
+    );
+    this.membersMap.set(deviceId, list);
+    this.memberListeners.get(deviceId)?.forEach((cb) => cb([...list]));
+  }
+
+  async removeMember(deviceId: string, memberUid: string): Promise<void> {
+    await delay(150);
+    const list = (this.membersMap.get(deviceId) ?? []).filter((m) => m.uid !== memberUid);
+    this.membersMap.set(deviceId, list);
+    this.memberListeners.get(deviceId)?.forEach((cb) => cb([...list]));
   }
 
   /** The simulator has no firmware releases. */

@@ -6,12 +6,15 @@ import type {
   DeviceConfig,
   DeviceEvent,
   DeviceInfoPatch,
+  DeviceMember,
   LevelLog,
   DeviceState,
   DeviceSummary,
   FirmwareRelease,
+  MemberRole,
   Schedule,
   ScheduleInput,
+  ShareInvite,
   TankSetup,
 } from '@/types/aquasense';
 
@@ -24,6 +27,16 @@ export interface DeviceService {
   /** Name, tank size, pump size and electricity price (owner only). */
   updateDeviceInfo(deviceId: string, patch: DeviceInfoPatch): Promise<void>;
   removeDevice(deviceId: string): Promise<void>;
+
+  // family / multi-user sharing
+  joinSharedDevice(deviceId: string, shareCode: string): Promise<void>;
+  leaveSharedDevice(deviceId: string): Promise<void>;
+  subscribeMembers(deviceId: string, cb: (members: DeviceMember[]) => void): Unsubscribe;
+  subscribeShareInvite(deviceId: string, cb: (invite: ShareInvite | null) => void): Unsubscribe;
+  createShareInvite(deviceId: string, role: MemberRole): Promise<ShareInvite>;
+  revokeShareInvite(deviceId: string): Promise<void>;
+  updateMemberRole(deviceId: string, memberUid: string, role: MemberRole): Promise<void>;
+  removeMember(deviceId: string, memberUid: string): Promise<void>;
 
   // live data
   subscribeState(deviceId: string, cb: (state: DeviceState | null) => void): Unsubscribe;

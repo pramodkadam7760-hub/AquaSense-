@@ -67,7 +67,8 @@ export default function ScheduleScreen() {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   const now = useNow(30_000);
-  const { deviceId } = useSelectedDevice();
+  const { deviceId, role } = useSelectedDevice();
+  const isOwner = role === 'owner';
   const { schedules, setEnabled, remove } = useSchedules(deviceId);
   const { state } = useDeviceState(deviceId);
   const [toDelete, setToDelete] = useState<Schedule | null>(null);
@@ -147,7 +148,7 @@ export default function ScheduleScreen() {
           title={t('schedule.title')}
           sub={next ? t('schedule.nextSub', { time: next.time, when: next.when }) : undefined}
           right={
-            deviceId ? (
+            deviceId && isOwner ? (
               <HeaderButton icon="plus" label={t('schedule.add')} onPress={add} filled={violet} />
             ) : undefined
           }
@@ -167,13 +168,15 @@ export default function ScheduleScreen() {
           <Text style={[typography.body, styles.centerText, { color: colors.textMuted }]}>
             {t('schedule.empty')}
           </Text>
-          <AppButton
-            icon="water"
-            label={t('schedule.addFill')}
-            onPress={add}
-            disabled={!deviceId}
-            style={styles.stretch}
-          />
+          {isOwner && (
+            <AppButton
+              icon="water"
+              label={t('schedule.addFill')}
+              onPress={add}
+              disabled={!deviceId}
+              style={styles.stretch}
+            />
+          )}
         </GlassCard>
       ) : (
         <GlassCard enter={0}>
@@ -234,6 +237,59 @@ export default function ScheduleScreen() {
 
       {sorted.map((s, idx) => {
         const summary = scheduleSummary(t, s);
+        const card = (
+          <GlassCard style={styles.item} enter={idx + 1}>
+            <View style={styles.flex}>
+              <Text
+                style={[
+                  typography.title,
+                  { color: s.enabled ? colors.text : colors.textMuted },
+                ]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {hhmmTo12h(s.time ?? '00:00')}
+              </Text>
+              <View style={styles.days} accessible accessibilityLabel={daysSummary(t, s.days)}>
+                {[1, 2, 3, 4, 5, 6, 7].map((d) => {
+                  const on = s.days.includes(d);
+                  return (
+                    <View
+                      key={d}
+                      style={[
+                        styles.dayDot,
+                        {
+                          backgroundColor: on ? colors.sectionSoft.schedule : colors.surfaceAlt,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.dayText,
+                          { color: on && s.enabled ? violet : colors.textMuted },
+                        ]}
+                      >
+                        {dayCompact(t, d)}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+            {isOwner ? (
+              <AppSwitch
+                value={s.enabled}
+                onValueChange={(v) => void toggle(s, v)}
+                label={t('schedule.toggleA11y', { summary })}
+              />
+            ) : (
+              <Text style={[typography.caption, { color: colors.textMuted }]}>
+                {s.enabled ? t('common.on') : t('common.off')}
+              </Text>
+            )}
+          </GlassCard>
+        );
+        if (!isOwner) return <View key={s.id}>{card}</View>;
         return (
           <Swipeable
             key={s.id}
@@ -257,50 +313,7 @@ export default function ScheduleScreen() {
               accessibilityLabel={summary}
               accessibilityHint={t('schedule.swipeHint')}
             >
-              <GlassCard style={styles.item} enter={idx + 1}>
-                <View style={styles.flex}>
-                  <Text
-                    style={[
-                      typography.title,
-                      { color: s.enabled ? colors.text : colors.textMuted },
-                    ]}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                  >
-                    {hhmmTo12h(s.time ?? '00:00')}
-                  </Text>
-                  <View style={styles.days} accessible accessibilityLabel={daysSummary(t, s.days)}>
-                    {[1, 2, 3, 4, 5, 6, 7].map((d) => {
-                      const on = s.days.includes(d);
-                      return (
-                        <View
-                          key={d}
-                          style={[
-                            styles.dayDot,
-                            {
-                              backgroundColor: on ? colors.sectionSoft.schedule : colors.surfaceAlt,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.dayText,
-                              { color: on && s.enabled ? violet : colors.textMuted },
-                            ]}
-                          >
-                            {dayCompact(t, d)}
-                          </Text>
-                        </View>
-                      );
-                    })}
-                  </View>
-                </View>
-                <AppSwitch
-                  value={s.enabled}
-                  onValueChange={(v) => void toggle(s, v)}
-                  label={t('schedule.toggleA11y', { summary })}
-                />
-              </GlassCard>
+              {card}
             </Pressable>
           </Swipeable>
         );

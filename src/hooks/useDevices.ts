@@ -2,7 +2,14 @@ import { useEffect, useState } from 'react';
 
 import { deviceService, type Unsubscribe } from '@/services';
 import { useAppStore } from '@/store/appStore';
-import type { DeviceInfo, DeviceSummary } from '@/types/aquasense';
+import type {
+  DeviceInfo,
+  DeviceMember,
+  DeviceRole,
+  DeviceSummary,
+  ShareInvite,
+} from '@/types/aquasense';
+import { useSubscription } from './useSubscription';
 
 const sharedDevices: {
   hasValue: boolean;
@@ -51,6 +58,7 @@ export function useSelectedDevice(): {
   loading: boolean;
   deviceId: string | null;
   info: DeviceInfo | null;
+  role: DeviceRole;
   select: (id: string) => void;
 } {
   const { devices, loading } = useDevices();
@@ -62,8 +70,31 @@ export function useSelectedDevice(): {
     loading,
     deviceId: current?.deviceId ?? null,
     info: current?.info ?? null,
+    role: current?.role ?? 'owner',
     select,
   };
+}
+
+const subscribeMembers = (id: string, cb: (m: DeviceMember[]) => void) =>
+  deviceService.subscribeMembers(id, cb);
+
+export function useDeviceMembers(deviceId: string | null): {
+  members: DeviceMember[];
+  loading: boolean;
+} {
+  const { value, loading } = useSubscription(deviceId, 0, subscribeMembers, []);
+  return { members: value, loading };
+}
+
+const subscribeInvite = (id: string, cb: (i: ShareInvite | null) => void) =>
+  deviceService.subscribeShareInvite(id, cb);
+
+export function useShareInvite(deviceId: string | null): {
+  invite: ShareInvite | null;
+  loading: boolean;
+} {
+  const { value, loading } = useSubscription(deviceId, 0, subscribeInvite, null);
+  return { invite: value, loading };
 }
 
 export function useDeviceActions() {
@@ -72,5 +103,11 @@ export function useDeviceActions() {
     updateDeviceInfo: deviceService.updateDeviceInfo.bind(deviceService),
     removeDevice: deviceService.removeDevice.bind(deviceService),
     activateSetup: deviceService.activateSetup.bind(deviceService),
+    joinSharedDevice: deviceService.joinSharedDevice.bind(deviceService),
+    leaveSharedDevice: deviceService.leaveSharedDevice.bind(deviceService),
+    createShareInvite: deviceService.createShareInvite.bind(deviceService),
+    revokeShareInvite: deviceService.revokeShareInvite.bind(deviceService),
+    updateMemberRole: deviceService.updateMemberRole.bind(deviceService),
+    removeMember: deviceService.removeMember.bind(deviceService),
   };
 }
