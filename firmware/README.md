@@ -4,7 +4,7 @@ Two boards talk over LoRa (433 MHz) using protocol **AQ1**:
 
 | Board | Folder | Version | Job |
 |---|---|---|---|
-| Motor Controller | `controller/controller.ino` | 1.8.3 | Next to the pump. Converts distance to level %, switches the relay, applies all protections. |
+| Motor Controller | `controller/controller.ino` | 1.8.4 | Next to the pump. Converts distance to level %, switches the relay, applies all protections. |
 | Tank Node | `tank-node/tank-node.ino` | 1.1.1 | On the tank lid. Measures the distance, sends it, sleeps. |
 
 Build with Arduino IDE / `arduino-cli`. Board: **ESP32 Dev Module** (classic ESP32 / ESP32-WROOM, core `esp32:esp32` 3.x). Libraries: **LoRa** by Sandeep Mistry, **ArduinoJson** 7 (controller).

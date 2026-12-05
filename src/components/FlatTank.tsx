@@ -199,7 +199,8 @@ export function FlatTank({
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    lv.value = withTiming(level ?? 0, { duration: 1200, easing: Easing.out(Easing.cubic) });
+    if (level == null) return;
+    lv.value = withTiming(level, { duration: 1200, easing: Easing.out(Easing.cubic) });
   }, [level, lv]);
   useEffect(
     () => () => {

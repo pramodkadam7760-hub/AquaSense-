@@ -345,14 +345,22 @@ static void applyAppSettings(const CloudSettings& s) {
 
 static void otaService(bool cloudOk);   // ota_update.h
 
-// Every loop on core 1. Cheap: a struct copy every 200 ms and two non-blocking queue reads.
+// Every loop on core 1. Cheap: a struct copy every 200 ms (or right away on relay/state/fault change)
+// and two non-blocking queue reads.
 void cloudService() {
   if (!cloudCommands) return;
   otaService(cloudEverConnected);
   static unsigned long lastSnapMs = 0;
+  static bool lastSnapRelay = false;
+  static State lastSnapState = State::STARTUP_DELAY;
+  static Fault lastSnapFault = Fault::NONE;
   unsigned long now = millis();
-  if (!cloudReady || now - lastSnapMs >= 200) {
+  bool urgentSnap = relayOn != lastSnapRelay || state != lastSnapState || fault != lastSnapFault;
+  if (!cloudReady || urgentSnap || now - lastSnapMs >= 200) {
     lastSnapMs = now;
+    lastSnapRelay = relayOn;
+    lastSnapState = state;
+    lastSnapFault = fault;
     CloudSnapshot s;
     s.levelPct = lastReadingValid ? lastLevelPct : NAN;
     // Newest raw distance (the app's tank setup shows it live); unknown when old or no echo
@@ -1041,11 +1049,13 @@ static bool cloudStep() {
   cloudStatusText = "connected";
   if (!cloudServiceAnswers()) return false;
   if (!cloudServiceEvents()) return false;
+  if (!cloudServiceState()) return false;
   if (!cloudServiceLevels()) return false;
   if (!cloudServiceSettings()) return false;
   if (!cloudServiceSchedules()) return false;
   if (!cloudServiceAnswers()) return false;
   if (!cloudServiceStream()) return false;
+  if (!cloudServiceState()) return false;
   return otaServiceCloud();
 }
 
