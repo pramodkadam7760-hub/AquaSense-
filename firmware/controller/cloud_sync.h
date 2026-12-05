@@ -602,8 +602,10 @@ static bool cloudServiceState() {
   s = cloudSnap;
   portEXIT_CRITICAL(&cloudLock);
   uint32_t since = millis() - cloudStateAtMs;
+  bool urgent = s.motorOn != cloudSent.motorOn || s.mode != cloudSent.mode || s.fault != cloudSent.fault;
   bool due = !cloudStateSent || since >= CLOUD_STATE_HEARTBEAT_MS ||
              cloudOtaKey() != cloudOtaKeySent ||
+             (urgent && cloudStateChanged(s, cloudSent)) ||
              ((cloudStateChanged(s, cloudSent) || cloudStateAgain) && since >= CLOUD_STATE_MIN_GAP_MS);
   if (!due) return true;
   cloudStateAgain = false;
