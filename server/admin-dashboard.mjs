@@ -306,13 +306,12 @@ const server = createServer(async (req, res) => {
         json(res, 400, { error: 'Invalid controller ID.' });
         return;
       }
-      const [events, levels, commands, info, state, config, adminConfig] = await Promise.all([
+      const [events, levels, commands, info, state, adminConfig] = await Promise.all([
         db.ref(`devices/${deviceId}/events`).get(),
         db.ref(`devices/${deviceId}/levels`).get(),
         db.ref(`devices/${deviceId}/commands`).get(),
         db.ref(`devices/${deviceId}/info`).get(),
         db.ref(`devices/${deviceId}/state`).get(),
-        db.ref(`devices/${deviceId}/config`).get(),
         db.ref(`devices/${deviceId}/adminConfig`).get(),
       ]);
       const infoVal = info.val() ?? null;
@@ -322,9 +321,7 @@ const server = createServer(async (req, res) => {
       json(res, 200, {
         deviceId,
         tankLitres,
-        info: infoVal,
-        state: stateVal,
-        config: config.val() ?? null,
+        state: stateVal ? { fw: stateVal.fw || null } : null,
         adminConfig: adminConfig.val() ?? null,
         events: eventData,
         levels: levels.val() ?? {},
@@ -403,30 +400,24 @@ const server = createServer(async (req, res) => {
         return;
       }
       const body = await readJson(req);
-      const parsed = validateAdminSettingsPayload(body);
+      const [maxRunSnap, stateSnap, existingAdminSnap] = await Promise.all([
+        db.ref(`devices/${deviceId}/config/maxRunMin`).get(),
+        db.ref(`devices/${deviceId}/state/fw`).get(),
+        db.ref(`devices/${deviceId}/adminConfig/nodeId`).get(),
+      ]);
+      const maxRunRaw = Number(maxRunSnap.val());
+      const parsed = validateAdminSettingsPayload(body, Number.isFinite(maxRunRaw) ? maxRunRaw : null);
       if (!parsed.ok) {
         json(res, 400, { error: parsed.error });
         return;
       }
-      const [stateSnap, existingAdminSnap] = await Promise.all([
-        db.ref(`devices/${deviceId}/state`).get(),
-        db.ref(`devices/${deviceId}/adminConfig`).get(),
-      ]);
       const now = Date.now();
       const updatedBy = `admin_${adminUser.uid}`;
-      const existingNodeId = Number(existingAdminSnap.val()?.nodeId) || 0;
-      const configWrite = { ...parsed.config, updatedAt: now, updatedBy };
+      const existingNodeId = Number(existingAdminSnap.val()) || 0;
       const adminWrite = { ...parsed.adminConfig, nodeId: existingNodeId, updatedAt: now, updatedBy };
-      const tasks = [
-        db.ref(`devices/${deviceId}/config`).set(configWrite),
-        db.ref(`devices/${deviceId}/adminConfig`).set(adminWrite),
-      ];
-      if (parsed.infoPatch && Object.keys(parsed.infoPatch).length) {
-        tasks.push(db.ref(`devices/${deviceId}/info`).update(parsed.infoPatch));
-      }
-      await Promise.all(tasks);
+      await db.ref(`devices/${deviceId}/adminConfig`).set(adminWrite);
 
-      const fw = String(stateSnap.val()?.fw || '');
+      const fw = String(stateSnap.val() || '');
       const supportsLiveAdminSync = compareVersions(fw, '1.9.0') >= 0;
       if (supportsLiveAdminSync) {
         await db.ref(`devices/${deviceId}/commands`).push({
@@ -438,9 +429,7 @@ const server = createServer(async (req, res) => {
       }
       json(res, 200, {
         saved: true,
-        config: configWrite,
         adminConfig: adminWrite,
-        infoPatch: parsed.infoPatch,
         supportsLiveAdminSync,
       });
       return;
@@ -457,12 +446,10 @@ const server = createServer(async (req, res) => {
       const body = await readJson(req);
       const cmd = String(body.cmd || '');
       const ALLOWED_CMDS = new Set([
-        'motor_on', 'motor_off', 'reset_fault', 'update_firmware', 'factory_reset',
-        'calib_full', 'calib_empty', 'watch', 'watch_off', 'pair', 'pair_id', 'unpair', 'reboot',
-        'activate',
+        'update_firmware', 'watch', 'watch_off', 'pair', 'pair_id', 'unpair', 'reboot',
       ]);
       if (!ALLOWED_CMDS.has(cmd)) {
-        json(res, 400, { error: 'Unsupported command.' });
+        json(res, 400, { error: 'Unsupported installer command.' });
         return;
       }
       const payload = { cmd, by: `admin_${adminUser.uid}`, at: Date.now(), status: 'pending' };
@@ -481,27 +468,6 @@ const server = createServer(async (req, res) => {
           return;
         }
         payload.minutes = mins;
-      }
-      if (cmd === 'activate') {
-        const s = body.settings;
-        const fullCm = Number(s?.fullCm), emptyCm = Number(s?.emptyCm), fillMin = Number(s?.fillMin);
-        const startPct = Number(s?.startPct), stopPct = Number(s?.stopPct);
-        if (!Number.isFinite(fullCm) || fullCm < 25 || !Number.isFinite(emptyCm) || emptyCm > 800 ||
-            emptyCm < fullCm + 20 || !Number.isFinite(fillMin) || fillMin < 2 || fillMin > 160 ||
-            !Number.isInteger(startPct) || startPct < 5 || startPct > 80 ||
-            !Number.isInteger(stopPct) || stopPct < 50 || stopPct > 100 || stopPct < startPct + 15 ||
-            typeof s?.autoRefill !== 'boolean') {
-          json(res, 400, { error: 'Invalid tank setup values.' });
-          return;
-        }
-        payload.settings = {
-          emptyCm: Math.round(emptyCm * 10) / 10,
-          fullCm: Math.round(fullCm * 10) / 10,
-          fillMin: Math.round(fillMin),
-          startPct,
-          stopPct,
-          autoRefill: s.autoRefill,
-        };
       }
 
       const cmdRef = db.ref(`devices/${deviceId}/commands`).push();

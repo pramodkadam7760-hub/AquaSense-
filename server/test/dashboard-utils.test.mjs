@@ -103,35 +103,28 @@ test('summarizes human auth users, excludes device logins, and links owned contr
   assert.deepEqual(users[1].devices, []);
 });
 
-test('validates complete controller, dry-run, and sensor settings', () => {
+test('validates installer dry-run and sensor settings without user config', () => {
   const valid = validateAdminSettingsPayload({
-    name: 'Roof Tank',
-    tankLitres: 1500,
-    fullCm: 25,
-    emptyCm: 150,
-    startPct: 25,
-    stopPct: 95,
-    autoRefill: true,
-    minOffSec: 180,
-    maxRunMin: 30,
+    noRiseMin: 6,
+    noRisePct: 4,
+    linkTimeoutSec: 60,
+    nodeOfflineSec: 90,
+    restoreDelaySec: 45,
+  }, 30);
+  assert.equal(valid.ok, true);
+  assert.deepEqual(valid.adminConfig, {
     noRiseMin: 6,
     noRisePct: 4,
     linkTimeoutSec: 60,
     nodeOfflineSec: 90,
     restoreDelaySec: 45,
   });
-  assert.equal(valid.ok, true);
-  assert.deepEqual(valid.infoPatch, { name: 'Roof Tank', tankLitres: 1500 });
-  assert.equal(valid.adminConfig.noRiseMin, 6);
-  assert.equal(valid.adminConfig.noRisePct, 4);
 
   const badDryRun = validateAdminSettingsPayload({
-    fullCm: 25, emptyCm: 150, startPct: 25, stopPct: 95, autoRefill: true,
-    minOffSec: 180, maxRunMin: 5, noRiseMin: 5, noRisePct: 3,
-    linkTimeoutSec: 60, nodeOfflineSec: 60, restoreDelaySec: 60,
-  });
+    noRiseMin: 5, noRisePct: 3, linkTimeoutSec: 60, nodeOfflineSec: 60, restoreDelaySec: 60,
+  }, 5);
   assert.equal(badDryRun.ok, false);
-  assert.match(badDryRun.error, /less than max run/i);
+  assert.match(badDryRun.error, /less than.*max run/i);
 
   assert.equal(compareVersions('1.9.0', '1.8.6') > 0, true);
   assert.equal(compareVersions('1.8.6', '1.9.0') < 0, true);

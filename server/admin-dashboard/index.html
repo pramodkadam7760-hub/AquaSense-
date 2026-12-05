@@ -347,7 +347,7 @@
             <button class="logs-tab" data-log-tab="sensor" role="tab" type="button">Sensor</button>
             <button class="logs-tab" data-log-tab="levels" role="tab" type="button">Tank levels</button>
             <button class="logs-tab" data-log-tab="commands" role="tab" type="button">Commands</button>
-            <button class="logs-tab" data-log-tab="settings" role="tab" type="button">Settings &amp; setup</button>
+            <button class="logs-tab" data-log-tab="settings" role="tab" type="button">Installer setup</button>
           </div>
           <div id="logs-content" class="logs-content" role="tabpanel"></div>
           <div id="settings-panel" class="logs-content" role="tabpanel" hidden>
@@ -356,7 +356,7 @@
               <form id="settings-form" class="settings-wrap" style="padding:0">
                 <section class="settings-card">
                   <h4>Dry-run protection (NO_FLOW)</h4>
-                  <p class="settings-help">Stops the pump if the tank does not rise by the minimum % within the check window. Auto-retries up to 3 times every 30 min before latching.</p>
+                  <p class="settings-help">Stops the pump if the tank does not rise by the minimum % within the check window. Auto-retries up to 3 times every 30 min before latching. Customer tank &amp; pump preferences stay private in the user's app.</p>
                   <div class="settings-grid">
                     <label class="settings-field">Check window (min, 2–30)<input id="cfg-noRiseMin" class="settings-input" type="number" min="2" max="30" step="1" required /></label>
                     <label class="settings-field">Minimum rise (%, 1–20)<input id="cfg-noRisePct" class="settings-input" type="number" min="1" max="20" step="1" required /></label>
@@ -364,48 +364,26 @@
                 </section>
                 <section class="settings-card">
                   <h4>Sensor link &amp; power timings</h4>
-                  <p class="settings-help">Controls how quickly the controller detects a quiet Tank Node or waits after a power cut before auto-starting.</p>
+                  <p class="settings-help">Installer-only hardware timings normally set via USB Serial Monitor (cannot be changed from the customer app).</p>
                   <div class="settings-grid">
                     <label class="settings-field">Running link timeout (sec, 20–600)<input id="cfg-linkTimeoutSec" class="settings-input" type="number" min="20" max="600" step="1" required /></label>
                     <label class="settings-field">Sensor offline timeout (sec, 60–3600)<input id="cfg-nodeOfflineSec" class="settings-input" type="number" min="60" max="3600" step="1" required /></label>
                     <label class="settings-field">Power-restore delay (sec, 30–600)<input id="cfg-restoreDelaySec" class="settings-input" type="number" min="30" max="600" step="1" required /></label>
                   </div>
-                </section>
-                <section class="settings-card">
-                  <h4>Tank calibration, levels &amp; pump limits</h4>
-                  <p class="settings-help">Same settings as Serial <code>setup</code> / <code>set</code> and the mobile app. Distances are from sensor face to water surface.</p>
-                  <div class="settings-grid">
-                    <label class="settings-field">Tank name<input id="cfg-name" class="settings-input" type="text" maxlength="40" required /></label>
-                    <label class="settings-field">Capacity (litres, 100–100000)<input id="cfg-tankLitres" class="settings-input" type="number" min="100" max="100000" step="1" required /></label>
-                    <label class="settings-field">Full distance (cm, &ge; 25)<input id="cfg-fullCm" class="settings-input" type="number" min="25" max="780" step="0.1" required /></label>
-                    <label class="settings-field">Empty distance (cm, &le; 800)<input id="cfg-emptyCm" class="settings-input" type="number" min="45" max="800" step="0.1" required /></label>
-                    <label class="settings-field">Auto-start level (%, 5–80)<input id="cfg-startPct" class="settings-input" type="number" min="5" max="80" step="1" required /></label>
-                    <label class="settings-field">Auto-stop level (%, 50–100)<input id="cfg-stopPct" class="settings-input" type="number" min="50" max="100" step="1" required /></label>
-                    <label class="settings-field">Min rest between starts (sec, 30–1800)<input id="cfg-minOffSec" class="settings-input" type="number" min="30" max="1800" step="1" required /></label>
-                    <label class="settings-field">Max continuous run (min, 3–240)<input id="cfg-maxRunMin" class="settings-input" type="number" min="3" max="240" step="1" required /></label>
-                    <label class="settings-check"><input id="cfg-autoRefill" type="checkbox" />Auto refill when low</label>
-                  </div>
                   <div class="settings-bar" style="margin-top:14px">
-                    <button id="save-settings-btn" class="button" type="submit">Save all settings</button>
-                    <button id="activate-setup-btn" class="logs-button" type="button" hidden>Complete initial setup (activate)</button>
+                    <button id="save-settings-btn" class="button" type="submit">Save installer settings</button>
                     <span id="settings-notice" class="settings-notice" role="status"></span>
                   </div>
                 </section>
               </form>
               <section class="settings-card">
-                <h4>Remote calibration, pairing &amp; maintenance</h4>
+                <h4>Remote Tank Node pairing &amp; field service</h4>
                 <p id="paired-node-info" class="settings-help">Checking paired Tank Node…</p>
                 <div class="action-grid">
-                  <button class="logs-button" type="button" data-admin-cmd="calib_full">Calibrate Full from live reading</button>
-                  <button class="logs-button" type="button" data-admin-cmd="calib_empty">Calibrate Empty from live reading</button>
                   <button class="logs-button" type="button" data-admin-cmd="watch">Fast sensor watch (3 s · 10 min)</button>
                   <button class="logs-button" type="button" data-admin-cmd="watch_off">Stop sensor watch</button>
-                  <button class="logs-button" type="button" data-admin-cmd="motor_on">Start pump</button>
-                  <button class="logs-button" type="button" data-admin-cmd="motor_off">Stop pump</button>
-                  <button class="logs-button" type="button" data-admin-cmd="reset_fault">Reset fault</button>
                   <button class="logs-button" type="button" data-admin-cmd="update_firmware">Update firmware (OTA)</button>
                   <button class="danger-button" type="button" data-admin-cmd="reboot">Reboot controller</button>
-                  <button class="danger-button" type="button" data-admin-cmd="factory_reset">Factory reset settings</button>
                 </div>
                 <div class="pair-row">
                   <button class="logs-button" type="button" data-admin-cmd="pair">Open 3-min pairing window</button>
@@ -1004,37 +982,25 @@
         }).sort((a, b) => b.sortKey - a.sortKey);
       }
       function populateSettings(data) {
-        const c = data?.config || {};
         const a = data?.adminConfig || {};
-        const info = data?.info || {};
         const st = data?.state || {};
         $('cfg-noRiseMin').value = a.noRiseMin ?? 5;
         $('cfg-noRisePct').value = a.noRisePct ?? 3;
         $('cfg-linkTimeoutSec').value = a.linkTimeoutSec ?? 60;
         $('cfg-nodeOfflineSec').value = a.nodeOfflineSec ?? 60;
         $('cfg-restoreDelaySec').value = a.restoreDelaySec ?? 60;
-        $('cfg-name').value = info.name ?? '';
-        $('cfg-tankLitres').value = info.tankLitres ?? 1000;
-        $('cfg-fullCm').value = c.fullCm ?? 25;
-        $('cfg-emptyCm').value = c.emptyCm ?? 150;
-        $('cfg-startPct').value = c.startPct ?? 30;
-        $('cfg-stopPct').value = c.stopPct ?? 95;
-        $('cfg-minOffSec').value = c.minOffSec ?? 180;
-        $('cfg-maxRunMin').value = c.maxRunMin ?? 30;
-        $('cfg-autoRefill').checked = c.autoRefill !== false;
 
         const fw = st.fw || '';
         const oldFw = fw && compareVersions(fw, '1.9.0') < 0;
         $('settings-fw-note').hidden = !oldFw;
         if (oldFw) {
           $('settings-fw-note').textContent =
-            `Controller is currently on v${fw}. Tank levels & pump rules save immediately; dry-run timings, sensor timeouts, calibration, pairing, watch mode, and reboot apply once updated to v1.9.0+.`;
+            `Controller is currently on v${fw}. Dry-run timings, sensor timeouts, Tank Node pairing, watch mode, and reboot apply once updated to v1.9.0+.`;
         }
         const nodeId = Number(a.nodeId) || 0;
         $('paired-node-info').textContent = data?.adminConfig
           ? (nodeId > 0 ? `Paired Tank Node ID: ${nodeId}` : 'Tank Node: Not paired')
           : 'Paired Tank Node ID will appear here once the controller runs v1.9.0+.';
-        $('activate-setup-btn').hidden = st.setupDone !== false;
         $('settings-notice').textContent = '';
         $('cmd-notice').textContent = '';
       }
@@ -1061,7 +1027,7 @@
           tab.classList.toggle('active', active);
           tab.setAttribute('aria-selected', String(active));
           if (tab.dataset.logTab === 'settings') {
-            tab.textContent = 'Settings & setup';
+            tab.textContent = 'Installer setup';
             return;
           }
           const rows = logRows(tab.dataset.logTab);
@@ -1097,7 +1063,7 @@
           selectedLogs = data;
           populateSettings(data);
           renderWaterAnalytics(data.waterAnalytics);
-          $('logs-subtitle').textContent = `${deviceId}${ownerLine} · complete stored history, dry-run & setup controls`;
+          $('logs-subtitle').textContent = `${deviceId}${ownerLine} · stored logs and installer-only hardware controls`;
           renderLogs();
         } catch (error) {
           $('logs-content').innerHTML = `<div class="logs-empty">${escapeHtml(error.message)}</div>`;
@@ -1190,18 +1156,9 @@
         if (!selectedDeviceId) return;
         const btn = $('save-settings-btn');
         btn.disabled = true;
-        setNotice('Saving settings…', false, $('settings-notice'));
+        setNotice('Saving installer settings…', false, $('settings-notice'));
         try {
           const payload = {
-            name: $('cfg-name').value.trim(),
-            tankLitres: Number($('cfg-tankLitres').value),
-            fullCm: Number($('cfg-fullCm').value),
-            emptyCm: Number($('cfg-emptyCm').value),
-            startPct: Number($('cfg-startPct').value),
-            stopPct: Number($('cfg-stopPct').value),
-            minOffSec: Number($('cfg-minOffSec').value),
-            maxRunMin: Number($('cfg-maxRunMin').value),
-            autoRefill: $('cfg-autoRefill').checked,
             noRiseMin: Number($('cfg-noRiseMin').value),
             noRisePct: Number($('cfg-noRisePct').value),
             linkTimeoutSec: Number($('cfg-linkTimeoutSec').value),
@@ -1215,15 +1172,11 @@
           });
           const data = await response.json();
           if (!response.ok) throw new Error(data.error || 'Could not save settings.');
-          if (selectedLogs) {
-            selectedLogs.config = data.config;
-            selectedLogs.adminConfig = data.adminConfig;
-            if (data.infoPatch) selectedLogs.info = { ...(selectedLogs.info || {}), ...data.infoPatch };
-          }
+          if (selectedLogs) selectedLogs.adminConfig = data.adminConfig;
           setNotice(
             data.supportsLiveAdminSync
               ? 'Saved and synced to controller.'
-              : 'Saved to Firebase. Dry-run/sensor timings apply after updating controller to v1.9.0+.',
+              : 'Saved to Firebase. Applies once controller updates to v1.9.0+.',
             false,
             $('settings-notice'),
           );
@@ -1237,7 +1190,6 @@
       async function runAdminCommand(cmd, extra = {}) {
         if (!selectedDeviceId) return;
         if (cmd === 'reboot' && !window.confirm(`Restart controller ${selectedDeviceId} now?`)) return;
-        if (cmd === 'factory_reset' && !window.confirm(`Reset tank setup & settings on ${selectedDeviceId} to factory defaults? (Wi-Fi and Firebase login are kept.)`)) return;
         if (cmd === 'unpair' && !window.confirm(`Unpair the Tank Node from ${selectedDeviceId}? The pump will not run automatically until paired again.`)) return;
         setNotice(`Sending ${commandLabel(cmd)}…`, false, $('cmd-notice'));
         try {
@@ -1271,20 +1223,6 @@
           return;
         }
         void runAdminCommand('pair_id', { nodeId });
-      });
-      $('activate-setup-btn').addEventListener('click', () => {
-        const maxRunMin = Number($('cfg-maxRunMin').value) || 30;
-        const fillMin = Math.max(2, Math.min(160, Math.round(maxRunMin / 1.5)));
-        void runAdminCommand('activate', {
-          settings: {
-            fullCm: Number($('cfg-fullCm').value),
-            emptyCm: Number($('cfg-emptyCm').value),
-            fillMin,
-            startPct: Number($('cfg-startPct').value),
-            stopPct: Number($('cfg-stopPct').value),
-            autoRefill: $('cfg-autoRefill').checked,
-          },
-        });
       });
       $('load-more-logs').addEventListener('click', () => { logPageSize += 100; renderLogs(); });
       $('export-logs').addEventListener('click', () => {
