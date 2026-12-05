@@ -21,6 +21,7 @@ import {
   normalizeClaimCode,
   validateTankLitres,
 } from '@/lib/validation';
+import { parseJoinInviteInput } from '@/lib/joinLink';
 import { USE_MOCK, errorCode } from '@/services';
 import { rememberHotspotKey } from '@/services/controllerWifi';
 import { useAppStore } from '@/store/appStore';
@@ -111,6 +112,15 @@ export default function AddDeviceScreen() {
   const onScan = ({ data }: BarcodeScanningResult) => {
     if (scanLock.current) return;
     scanLock.current = true;
+    const shareQr = parseJoinInviteInput(data);
+    if (shareQr) {
+      setScanError(null);
+      router.replace({
+        pathname: '/join',
+        params: { id: shareQr.deviceId, code: shareQr.code },
+      });
+      return;
+    }
     try {
       const parsed = claimQrSchema.safeParse(JSON.parse(data));
       if (!parsed.success) throw new Error('bad');

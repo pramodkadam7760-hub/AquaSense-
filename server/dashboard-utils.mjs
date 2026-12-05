@@ -156,3 +156,173 @@ export function validateAdminSettingsPayload(body, maxRunMin = null) {
     },
   };
 }
+
+const JOIN_DEVICE_RE = /^AQS-[0-9A-F]{6}$/;
+const JOIN_CODE_RE = /^[A-Z0-9]{8}$/;
+
+function escapeHtml(text) {
+  return String(text ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+/**
+ * Render the public `/join?id=AQS-XXXXXX&code=XXXXXXXX` landing page that opens
+ * the installed AquaSense app cleanly (and offers the backup manual code + APK link).
+ */
+export function renderJoinPageHtml(searchParams, options = {}) {
+  const rawId = typeof searchParams?.get === 'function' ? searchParams.get('id') : searchParams?.id;
+  const rawCode =
+    typeof searchParams?.get === 'function' ? searchParams.get('code') : searchParams?.code;
+  const rawApp =
+    typeof searchParams?.get === 'function' ? searchParams.get('app') : searchParams?.app;
+
+  const deviceId = String(rawId ?? '').trim().toUpperCase();
+  const code = String(rawCode ?? '').replace(/[\s-]/g, '').toUpperCase();
+  const isDev = String(rawApp ?? '').trim().toLowerCase() === 'dev';
+  const valid = JOIN_DEVICE_RE.test(deviceId) && JOIN_CODE_RE.test(code);
+  const apkUrl =
+    options.apkUrl ||
+    'https://expo.dev/artifacts/eas/90qWnygnZYlMN2MWs1dc5szWLk2OTmHXlBGu1q9ANes.apk';
+
+  const roleLabel =
+    valid && code[0] === 'C'
+      ? 'Control (pump + view)'
+      : valid && code[0] === 'V'
+        ? 'View only'
+        : null;
+
+  const query = `id=${encodeURIComponent(deviceId)}&code=${encodeURIComponent(code)}`;
+  const primaryScheme = isDev ? 'aquasense-dev' : 'aquasense';
+  const altScheme = isDev ? 'aquasense' : 'aquasense-dev';
+  const primaryUrl = `${primaryScheme}://join?${query}`;
+  const altUrl = `${altScheme}://join?${query}`;
+  const altLabel = isDev ? 'Open in Production app' : 'Open in AquaSense Dev';
+
+  const body = valid
+    ? `
+      <div class="pill">${escapeHtml(roleLabel ?? 'Shared access')}</div>
+      <h1>Join AquaSense tank</h1>
+      <p class="sub">Tap below to open AquaSense and add this tank to your account.</p>
+      <a class="btn primary" id="open-btn" href="${escapeHtml(primaryUrl)}">Open in AquaSense</a>
+      <div class="meta">
+        <div><span>Controller ID</span><strong>${escapeHtml(deviceId)}</strong></div>
+        <div><span>Share code</span><strong>${escapeHtml(code)}</strong></div>
+      </div>
+      <div class="steps">
+        Or open the app manually: <strong>Add tank → Join a shared tank</strong> and enter the ID and code above.
+      </div>
+      <div class="links">
+        <a class="btn secondary" href="${escapeHtml(apkUrl)}">Download Android app</a>
+        <a class="alt" href="${escapeHtml(altUrl)}">${escapeHtml(altLabel)}</a>
+      </div>
+      <script>
+        (function () {
+          var target = ${JSON.stringify(primaryUrl)};
+          if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+            setTimeout(function () { window.location.href = target; }, 220);
+          }
+        })();
+      </script>`
+    : `
+      <h1>Invalid invite link</h1>
+      <p class="sub">Ask the tank owner to send a fresh invite link or scan their Family sharing QR code from inside AquaSense.</p>
+      <div class="steps">
+        In AquaSense, go to <strong>Add tank → Join a shared tank</strong> to enter a Controller ID and 8-character code manually.
+      </div>
+      <div class="links">
+        <a class="btn secondary" href="${escapeHtml(apkUrl)}">Download Android app</a>
+      </div>`;
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Join AquaSense Tank</title>
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: linear-gradient(160deg, #eff6ff 0%, #f8fafc 55%, #e0f2fe 100%);
+      color: #0f172a;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: #ffffff;
+      border-radius: 24px;
+      padding: 28px 24px;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.1);
+      text-align: center;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 18px;
+      font-weight: 700;
+      font-size: 18px;
+      color: #0284c7;
+    }
+    .brand img { width: 32px; height: 32px; border-radius: 8px; }
+    .pill {
+      display: inline-block;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #e0f2fe;
+      color: #0369a1;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 10px;
+    }
+    h1 { margin: 0 0 8px; font-size: 24px; }
+    .sub { margin: 0 0 22px; color: #475569; font-size: 15px; line-height: 1.45; }
+    .btn {
+      display: block;
+      width: 100%;
+      padding: 14px 18px;
+      border-radius: 14px;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 16px;
+    }
+    .btn.primary { background: #0284c7; color: #ffffff; margin-bottom: 16px; }
+    .btn.secondary { background: #f1f5f9; color: #0f172a; font-size: 14px; padding: 12px; }
+    .meta {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 12px;
+      margin-bottom: 14px;
+    }
+    .meta span { display: block; font-size: 12px; color: #64748b; margin-bottom: 2px; }
+    .meta strong { font-size: 15px; letter-spacing: 0.4px; }
+    .steps { font-size: 13px; color: #64748b; line-height: 1.45; margin-bottom: 18px; }
+    .links { display: flex; flex-direction: column; gap: 10px; align-items: center; }
+    .alt { font-size: 13px; color: #0284c7; text-decoration: none; margin-top: 2px; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand"><img src="/favicon.png" alt="AquaSense" /><span>AquaSense</span></div>
+    ${body}
+  </main>
+</body>
+</html>`;
+
+  return { valid, html };
+}

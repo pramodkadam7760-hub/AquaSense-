@@ -1,9 +1,11 @@
 // Family / multi-user tank sharing — owner invites members with Control or View-only access.
+import Constants from 'expo-constants';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Share, StyleSheet, Text, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { QrCode } from '@/components/QrCode';
 import { Screen, SubHeader } from '@/components/Screen';
 import { GlassCard } from '@/components/liquid/GlassCard';
 import { AppButton, IconTile, Muted, Pill, Segmented } from '@/components/ui';
@@ -13,6 +15,7 @@ import {
   useSelectedDevice,
   useShareInvite,
 } from '@/hooks/useDevices';
+import { buildJoinUrl } from '@/lib/joinLink';
 import { errorCode } from '@/services';
 import { showToast } from '@/store/toastStore';
 import { font, useTheme } from '@/theme';
@@ -42,6 +45,8 @@ export default function ShareDeviceScreen() {
   }
 
   const activeRole = invite?.role ?? pickedRole;
+  const isDevApp = Constants.expoConfig?.scheme === 'aquasense-dev';
+  const joinUrl = invite ? buildJoinUrl(deviceId, invite.code, isDevApp) : '';
 
   const generateInvite = async (nextRole: MemberRole) => {
     if (busy) return;
@@ -75,6 +80,7 @@ export default function ShareDeviceScreen() {
         name: info.name,
         deviceId,
         code: invite.code,
+        url: joinUrl,
         role: invite.role === 'control' ? t('share.roleControl') : t('share.roleView'),
       }),
     }).catch(() => undefined);
@@ -134,22 +140,28 @@ export default function ShareDeviceScreen() {
         </Text>
 
         {invite ? (
-          <View style={[styles.codeBox, { backgroundColor: colors.surfaceAlt }]}>
-            <View style={styles.codeItem}>
-              <Text style={[typography.caption, { color: colors.textMuted }]}>
-                {t('addDevice.deviceIdLabel')}
-              </Text>
-              <Text selectable style={[typography.title, font('700'), { color: colors.text }]}>
-                {deviceId}
-              </Text>
-            </View>
-            <View style={styles.codeItem}>
-              <Text style={[typography.caption, { color: colors.textMuted }]}>
-                {t('share.codeLabel')}
-              </Text>
-              <Text selectable style={[typography.title, font('700'), { color: colors.primary }]}>
-                {invite.code}
-              </Text>
+          <View style={styles.invitePreview}>
+            <QrCode value={joinUrl} size={176} />
+            <Text style={[typography.caption, { color: colors.textMuted, textAlign: 'center' }]}>
+              {t('share.scanHint')}
+            </Text>
+            <View style={[styles.codeBox, { backgroundColor: colors.surfaceAlt }]}>
+              <View style={styles.codeItem}>
+                <Text style={[typography.caption, { color: colors.textMuted }]}>
+                  {t('addDevice.deviceIdLabel')}
+                </Text>
+                <Text selectable style={[typography.title, font('700'), { color: colors.text }]}>
+                  {deviceId}
+                </Text>
+              </View>
+              <View style={styles.codeItem}>
+                <Text style={[typography.caption, { color: colors.textMuted }]}>
+                  {t('share.codeLabel')}
+                </Text>
+                <Text selectable style={[typography.title, font('700'), { color: colors.primary }]}>
+                  {invite.code}
+                </Text>
+              </View>
             </View>
           </View>
         ) : null}
@@ -255,6 +267,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   card: { gap: 12 },
   headRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  invitePreview: { gap: 10 },
   codeBox: {
     borderRadius: 14,
     padding: 14,

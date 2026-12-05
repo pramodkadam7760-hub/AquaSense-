@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
+import type { JoinInvitePayload } from '@/lib/joinLink';
 import type { NotificationPrefs } from '@/types/aquasense';
 
 export type ThemePref = 'system' | 'light' | 'dark';
@@ -27,6 +28,9 @@ interface AppState {
   hydrated: boolean;
   /** first-launch intro carousel has been shown */
   onboardingSeen: boolean;
+  /** invite link opened while signed out (consumed automatically after login) */
+  pendingJoin: JoinInvitePayload | null;
+  setPendingJoin: (p: JoinInvitePayload | null) => void;
   setOnboardingSeen: () => void;
   setSelectedDevice: (id: string | null) => void;
   setThemePref: (p: ThemePref) => void;
@@ -43,6 +47,8 @@ export const useAppStore = create<AppState>()(
       notificationPrefs: DEFAULT_NOTIFICATION_PREFS,
       hydrated: false,
       onboardingSeen: false,
+      pendingJoin: null,
+      setPendingJoin: (pendingJoin) => set({ pendingJoin }),
       setOnboardingSeen: () => set({ onboardingSeen: true }),
       setSelectedDevice: (id) => set({ selectedDeviceId: id }),
       setThemePref: (themePref) => set({ themePref }),

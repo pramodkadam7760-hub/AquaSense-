@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   compareVersions,
+  renderJoinPageHtml,
   summarizeAuthUsers,
   validateAdminSettingsPayload,
   waterAnalytics,
@@ -128,4 +129,17 @@ test('validates installer dry-run and sensor settings without user config', () =
 
   assert.equal(compareVersions('1.9.0', '1.8.6') > 0, true);
   assert.equal(compareVersions('1.8.6', '1.9.0') < 0, true);
+});
+
+test('renders valid and invalid family invite /join landing pages safely', () => {
+  const valid = renderJoinPageHtml(new URLSearchParams('id=aqs-591a66&code=vwqq5s92&app=dev'));
+  assert.equal(valid.valid, true);
+  assert.match(valid.html, /View only/);
+  assert.match(valid.html, /aquasense-dev:\/\/join\?id=AQS-591A66&amp;code=VWQQ5S92/);
+  assert.match(valid.html, /VWQQ5S92/);
+
+  const xss = renderJoinPageHtml(new URLSearchParams('id=<script>&code=bad'));
+  assert.equal(xss.valid, false);
+  assert.match(xss.html, /Invalid invite link/);
+  assert.doesNotMatch(xss.html, /<script><\/script>/);
 });

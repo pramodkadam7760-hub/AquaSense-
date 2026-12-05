@@ -6,7 +6,16 @@ import {
   Outfit_700Bold,
 } from '@expo-google-fonts/outfit';
 import { useFonts } from 'expo-font';
-import { DarkTheme, DefaultTheme, SplashScreen, Stack, ThemeProvider } from 'expo-router';
+import * as Linking from 'expo-linking';
+import {
+  DarkTheme,
+  DefaultTheme,
+  SplashScreen,
+  Stack,
+  ThemeProvider,
+  router,
+  usePathname,
+} from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -16,6 +25,7 @@ import { ToastHost } from '@/components/Toast';
 import { useAuth } from '@/hooks/useAuth';
 import { useNotificationLifecycle } from '@/hooks/useNotificationLifecycle';
 import i18n, { deviceLanguage } from '@/i18n';
+import { parseJoinInviteInput } from '@/lib/joinLink';
 import { saveNotificationLocale } from '@/services/pushNotifications';
 import { useAppStore } from '@/store/appStore';
 import { useTheme } from '@/theme';
@@ -26,6 +36,9 @@ export default function RootLayout() {
   const { ready, user } = useAuth();
   const hydrated = useAppStore((s) => s.hydrated);
   const language = useAppStore((s) => s.language);
+  const pendingJoin = useAppStore((s) => s.pendingJoin);
+  const setPendingJoin = useAppStore((s) => s.setPendingJoin);
+  const pathname = usePathname();
   const uid = user?.uid;
   const theme = useTheme();
   // Outfit is loaded at runtime so it also works in Expo Go and on web. If loading fails we
@@ -53,6 +66,26 @@ export default function RootLayout() {
   useEffect(() => {
     if (ready && hydrated && fontsReady) void SplashScreen.hideAsync().catch(() => undefined);
   }, [ready, hydrated, fontsReady]);
+
+  useEffect(() => {
+    const capture = (url: string | null) => {
+      if (!url) return;
+      const parsed = parseJoinInviteInput(url);
+      if (parsed) setPendingJoin(parsed);
+    };
+    void Linking.getInitialURL().then(capture).catch(() => undefined);
+    const sub = Linking.addEventListener('url', (ev) => capture(ev.url));
+    return () => sub.remove();
+  }, [setPendingJoin]);
+
+  useEffect(() => {
+    if (!ready || !hydrated || !fontsReady || !user || !pendingJoin) return;
+    const target = pendingJoin;
+    setPendingJoin(null);
+    if (pathname !== '/join') {
+      router.replace({ pathname: '/join', params: { id: target.deviceId, code: target.code } });
+    }
+  }, [ready, hydrated, fontsReady, user, pendingJoin, setPendingJoin, pathname]);
 
   if (!ready || !hydrated || !fontsReady) return null;
 
@@ -92,6 +125,7 @@ export default function RootLayout() {
             <Stack.Screen name="schedule-edit" />
             <Stack.Screen name="settings-advanced" />
             <Stack.Screen name="share-device" />
+            <Stack.Screen name="join" />
             <Stack.Screen name="notifications-settings" />
             <Stack.Screen name="usage" />
             <Stack.Screen name="about" />

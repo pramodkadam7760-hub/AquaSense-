@@ -7,6 +7,7 @@ import { getDatabase } from 'firebase-admin/database';
 import { GoogleAuth } from 'google-auth-library';
 import {
   compareVersions,
+  renderJoinPageHtml,
   summarizeAuthUsers,
   validateAdminSettingsPayload,
   waterAnalytics,
@@ -292,6 +293,21 @@ const server = createServer(async (req, res) => {
         'x-content-type-options': 'nosniff',
       });
       res.end(req.method === 'HEAD' ? undefined : dashboardHtml);
+      return;
+    }
+    if (isRead && url.pathname === '/join') {
+      const { valid, html } = renderJoinPageHtml(url.searchParams, {
+        apkUrl: process.env.AQUASENSE_TEST_APK_URL,
+      });
+      res.writeHead(valid ? 200 : 400, {
+        'content-type': 'text/html; charset=utf-8',
+        'content-length': Buffer.byteLength(html),
+        'cache-control': 'no-store',
+        'content-security-policy':
+          "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:",
+        'x-content-type-options': 'nosniff',
+      });
+      res.end(req.method === 'HEAD' ? undefined : html);
       return;
     }
     if (req.method === 'GET' && url.pathname === '/api/config') {
