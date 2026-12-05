@@ -2,7 +2,7 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import * as Updates from 'expo-updates';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, Linking, StyleSheet, Text, View } from 'react-native';
 
@@ -68,6 +68,18 @@ export default function AboutScreen() {
   const ota = state?.ota;
   const otaBusy =
     ota?.status === 'downloading' || ota?.status === 'installing' || ota?.status === 'restarting';
+  // Older firmware (pre-1.8.5) can start downloading or rebooting before answering `/commands`:
+  // treat any live OTA state transition during the command wait as confirmation instead of offline.
+  const otaSeenActiveRef = useRef(false);
+  const otaLatestRef = useRef(ota);
+  const fwAtSendRef = useRef<string | null>(null);
+  useEffect(() => {
+    otaLatestRef.current = ota;
+    if (otaBusy || ota?.status === 'up_to_date' || (fwAtSendRef.current && fw !== fwAtSendRef.current)) {
+      otaSeenActiveRef.current = true;
+    }
+  }, [otaBusy, ota, fw]);
+
   const canUpdate = !USE_MOCK && !!deviceId && !!release && updateAvailable(fw, release.version);
   const otaText = !ota
     ? undefined
@@ -76,11 +88,20 @@ export default function AboutScreen() {
       : t(`about.ota.${ota.status}`, { progress: ota.progress ?? 0, version: ota.target ?? '' });
   const updateController = async () => {
     setConfirmFw(false);
+    otaSeenActiveRef.current = false;
+    fwAtSendRef.current = fw;
     const r = await send('update_firmware');
+    fwAtSendRef.current = null;
     if (r.status === 'done') showToast(t('about.updateStarted'), 'info');
-    else if (r.status === 'timeout') showToast(t('about.updateTimeout'), 'error');
-    else
+    else if (r.status === 'timeout') {
+      if (otaSeenActiveRef.current || otaLatestRef.current?.status === 'restarting') {
+        if (otaLatestRef.current?.status !== 'failed') showToast(t('about.updateStarted'), 'info');
+      } else {
+        showToast(t('about.updateTimeout'), 'error');
+      }
+    } else {
       showToast(t('home.toastRejected', { reason: t(`reason.${r.reason ?? 'unknown'}`) }), 'error');
+    }
   };
 
   const statusText: Record<UpdateStatus, string | undefined> = {

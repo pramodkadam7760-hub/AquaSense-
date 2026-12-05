@@ -1056,6 +1056,7 @@ static bool cloudStep() {
   if (!cloudServiceAnswers()) return false;
   if (!cloudServiceStream()) return false;
   if (!cloudServiceState()) return false;
+  if (!cloudServiceAnswers()) return false;
   return otaServiceCloud();
 }
 

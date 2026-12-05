@@ -179,6 +179,7 @@ static void otaInstall() {
   otaProgress = 0;
   otaStatus = "downloading";
   LOG("[OTA] Downloading firmware %s (%lu bytes)", r.version, (unsigned long)r.size);
+  cloudServiceAnswers();                                   // send any pending "done" reply first
   cloudServiceState();                                     // the app shows "Downloading"
 
   HTTPClient http;
