@@ -11,6 +11,7 @@ import { USE_MOCK } from './index';
 
 const REGISTRATION_KEY = 'aquasense.push.registration.v1';
 const LOCALE_SYNC_KEY = 'aquasense.push.locale.v1';
+const PROMPTED_KEY = 'aquasense.push.prompted.v1';
 const TOKEN_REFRESH_MS = 7 * 24 * 3600_000;
 
 interface LocalRegistration {
@@ -135,6 +136,47 @@ export async function enablePushNotifications(
 /** Re-register silently on launch only if notification permission was previously granted. */
 export async function registerIfAlreadyAllowed(uid: string, force = false): Promise<void> {
   if (await notificationsAllowed()) await enablePushNotifications(uid, { skipIfRecent: !force });
+}
+
+async function hasPromptedForPush(uid: string): Promise<boolean> {
+  const raw = await AsyncStorage.getItem(PROMPTED_KEY).catch(() => null);
+  if (!raw) return false;
+  try {
+    const map = JSON.parse(raw) as Record<string, boolean>;
+    return map?.[uid] === true;
+  } catch {
+    return false;
+  }
+}
+
+async function markPromptedForPush(uid: string): Promise<void> {
+  const raw = await AsyncStorage.getItem(PROMPTED_KEY).catch(() => null);
+  let map: Record<string, boolean> = {};
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as Record<string, boolean>;
+      if (parsed && typeof parsed === 'object') map = parsed;
+    } catch {
+      map = {};
+    }
+  }
+  map[uid] = true;
+  await AsyncStorage.setItem(PROMPTED_KEY, JSON.stringify(map)).catch(() => undefined);
+}
+
+/** Register silently if granted, or ask OS notification permission once per account. */
+export async function ensurePushNotificationsPrompted(uid: string): Promise<void> {
+  const notifications = getNotifications();
+  if (!notifications) return;
+  const provisional = notifications.IosAuthorizationStatus.PROVISIONAL;
+  const current = await notifications.getPermissionsAsync();
+  if (isGranted(current, provisional)) {
+    await enablePushNotifications(uid, { skipIfRecent: true });
+    return;
+  }
+  if (current.canAskAgain === false || (await hasPromptedForPush(uid))) return;
+  await markPromptedForPush(uid);
+  await enablePushNotifications(uid);
 }
 
 /** Remove this app installation's token after sign-out to avoid sending alerts to the wrong account. */

@@ -5,7 +5,7 @@
         ".read": "auth != null && auth.uid === $uid",
         ".write": "auth != null && auth.uid === $uid && !newData.exists()",
         "pushTokens": {
-          ".read": "auth != null && auth.uid.beginsWith('device_') && root.child('devices').child(auth.uid.replace('device_', '')).child('info/ownerUid').val() === $uid",
+          ".read": "auth != null && auth.uid.beginsWith('device_') && (root.child('devices').child(auth.uid.replace('device_', '')).child('info/ownerUid').val() === $uid || root.child('devices').child(auth.uid.replace('device_', '')).child('members').child($uid).exists())",
           "$tokenKey": {
             ".write": "auth != null && auth.uid === $uid",
             ".validate": "newData.hasChildren(['token', 'platform', 'updatedAt'])",
@@ -24,7 +24,7 @@
           }
         },
         "notificationPrefs": {
-          ".read": "auth != null && auth.uid.beginsWith('device_') && root.child('devices').child(auth.uid.replace('device_', '')).child('info/ownerUid').val() === $uid",
+          ".read": "auth != null && auth.uid.beginsWith('device_') && (root.child('devices').child(auth.uid.replace('device_', '')).child('info/ownerUid').val() === $uid || root.child('devices').child(auth.uid.replace('device_', '')).child('members').child($uid).exists())",
           ".write": "auth != null && auth.uid === $uid",
           ".validate": "newData.hasChildren(['tankFull', 'motorStarted', 'faults', 'batteryLow', 'deviceOffline'])",
           "tankFull": {
@@ -53,7 +53,7 @@
           }
         },
         "notificationLocale": {
-          ".read": "auth != null && auth.uid.beginsWith('device_') && root.child('devices').child(auth.uid.replace('device_', '')).child('info/ownerUid').val() === $uid",
+          ".read": "auth != null && auth.uid.beginsWith('device_') && (root.child('devices').child(auth.uid.replace('device_', '')).child('info/ownerUid').val() === $uid || root.child('devices').child(auth.uid.replace('device_', '')).child('members').child($uid).exists())",
           ".write": "auth != null && auth.uid === $uid",
           ".validate": "newData.val() === 'en' || newData.val() === 'kn' || newData.val() === 'hi'"
         },

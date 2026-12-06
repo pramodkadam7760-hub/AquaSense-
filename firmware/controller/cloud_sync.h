@@ -748,7 +748,14 @@ static bool cloudFlushUrgentState() {
   return cloudWriteState(s);
 }
 
+// Server push worker (server/worker.mjs) delivers all alerts to owner + family members with
+// receipt monitoring without opening a 3rd TLS session on ESP32. Set to 1 only for standalone builds.
+#ifndef CONTROLLER_DIRECT_PUSH
+#define CONTROLLER_DIRECT_PUSH 0
+#endif
+#if CONTROLLER_DIRECT_PUSH
 #include "notify.h"
+#endif
 
 // ---- events -------------------------------------------------------------------------------
 static bool cloudServiceEvents() {
@@ -775,7 +782,9 @@ static bool cloudServiceEvents() {
     if (code != 200) LOG("[CLOUD] Event %s refused (HTTP %d) - dropped", e.type, code);
     xQueueReceive(cloudEvents, &e, 0);
     if (!cloudFlushUrgentState()) return false;
+#if CONTROLLER_DIRECT_PUSH
     if (code == 200) notifyForEvent(e);                  // the owner's alert, if switched on
+#endif
   }
   return true;
 }

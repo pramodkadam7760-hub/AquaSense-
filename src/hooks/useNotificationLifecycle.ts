@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { useEffect, useRef } from 'react';
 
 import {
+  ensurePushNotificationsPrompted,
   getNotifications,
   registerIfAlreadyAllowed,
   unregisterPushNotifications,
@@ -32,7 +33,7 @@ export function useNotificationLifecycle(ready: boolean, user: AuthUser | null):
         shouldShowList: true,
       }),
     });
-    void registerIfAlreadyAllowed(userId).catch(() => undefined);
+    void ensurePushNotificationsPrompted(userId).catch(() => undefined);
 
     const tokenSubscription = notifications.addPushTokenListener(() => {
       void registerIfAlreadyAllowed(userId, true).catch(() => undefined);
