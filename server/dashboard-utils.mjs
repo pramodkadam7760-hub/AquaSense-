@@ -184,9 +184,7 @@ export function renderJoinPageHtml(searchParams, options = {}) {
   const code = String(rawCode ?? '').replace(/[\s-]/g, '').toUpperCase();
   const isDev = String(rawApp ?? '').trim().toLowerCase() === 'dev';
   const valid = JOIN_DEVICE_RE.test(deviceId) && JOIN_CODE_RE.test(code);
-  const apkUrl =
-    options.apkUrl ||
-    'https://expo.dev/artifacts/eas/VcLA3hJ1lzBbliL7Myj92JKJNq_5CFG7MDLnHJNsJ1Y.apk';
+  const apkUrl = options.apkUrl || '/download/aquasense-dev.apk';
 
   const roleLabel =
     valid && code[0] === 'C'

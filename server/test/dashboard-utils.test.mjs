@@ -137,7 +137,7 @@ test('renders valid and invalid family invite /join landing pages safely', () =>
   assert.match(valid.html, /View only/);
   assert.match(valid.html, /aquasense-dev:\/\/join\?id=AQS-591A66&amp;code=VWQQ5S92/);
   assert.match(valid.html, /VWQQ5S92/);
-  assert.match(valid.html, /VcLA3hJ1lzBbliL7Myj92JKJNq_5CFG7MDLnHJNsJ1Y\.apk/);
+  assert.match(valid.html, /href="\/download\/aquasense-dev\.apk"/);
 
   const xss = renderJoinPageHtml(new URLSearchParams('id=<script>&code=bad'));
   assert.equal(xss.valid, false);

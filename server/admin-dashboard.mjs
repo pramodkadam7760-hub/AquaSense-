@@ -1,5 +1,6 @@
+import { createReadStream } from 'node:fs';
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { applicationDefault, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
@@ -638,6 +639,37 @@ const server = createServer(async (req, res) => {
         };
       });
       json(res, 200, { devices, users, release: release.val() ?? null, serverTime: Date.now() });
+      return;
+    }
+    if (isRead && url.pathname === '/download/aquasense-dev.apk') {
+      const apkPath = process.env.AQUASENSE_APK_PATH || '/var/lib/aquasense/aquasense-dev.apk';
+      try {
+        const info = await stat(apkPath);
+        if (!info.isFile()) throw new Error('not_file');
+        res.writeHead(200, {
+          'content-type': 'application/vnd.android.package-archive',
+          'content-length': info.size,
+          'content-disposition': 'attachment; filename="AquaSense-Dev.apk"',
+          'cache-control': 'public, max-age=300',
+          'x-content-type-options': 'nosniff',
+        });
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+        createReadStream(apkPath)
+          .on('error', () => {
+            if (!res.headersSent) json(res, 500, { error: 'Could not read APK file.' });
+            else res.destroy();
+          })
+          .pipe(res);
+      } catch {
+        const fallback =
+          process.env.AQUASENSE_TEST_APK_URL ||
+          'https://expo.dev/artifacts/eas/VcLA3hJ1lzBbliL7Myj92JKJNq_5CFG7MDLnHJNsJ1Y.apk';
+        res.writeHead(302, { location: fallback, 'cache-control': 'no-store' });
+        res.end();
+      }
       return;
     }
     if (isRead && url.pathname === '/favicon.ico') {
