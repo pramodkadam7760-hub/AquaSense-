@@ -34,8 +34,8 @@
 #define CLOUD_STREAM_IDLE_MS       90000UL   // Firebase sends a keep-alive every ~30 s
 #define CLOUD_COMMAND_MAX_AGE_MS   30000UL   // spec 6.3: older commands expire
 #define CLOUD_CLEANUP_AGE_MS      600000UL   // answered commands older than 10 min are deleted
-#define CLOUD_RETRY_MIN_MS          5000UL
-#define CLOUD_RETRY_MAX_MS        300000UL
+#define CLOUD_RETRY_MIN_MS          3000UL
+#define CLOUD_RETRY_MAX_MS         30000UL
 #define CLOUD_STREAM_MAX_LINE      16384     // bigger stream messages are skipped
 #define CLOUD_MODEL                "AquaSense"
 #define CLOCK_VALID_AFTER          1735689600L   // 2025-01-01: an earlier clock was never set
@@ -1281,7 +1281,17 @@ static bool cloudStep() {
   if (!cloudServiceStream()) return false;
   if (!cloudServiceState()) return false;
   if (!cloudServiceAnswers()) return false;
-  return otaServiceCloud();
+  if (!otaServiceCloud()) return false;
+  return cloudFlushUrgentState();
+}
+
+static bool cloudUrgentPending() {
+  CloudSnapshot s;
+  portENTER_CRITICAL(&cloudLock);
+  s = cloudSnap;
+  portEXIT_CRITICAL(&cloudLock);
+  return !cloudStateSent || s.motorOn != cloudSent.motorOn ||
+         s.mode != cloudSent.mode || s.fault != cloudSent.fault;
 }
 
 static void cloudTask(void*) {
@@ -1289,17 +1299,25 @@ static void cloudTask(void*) {
   cloudDbClient.setCACertBundle(x509_crt_bundle_start, bundleSize);
   cloudAuthClient.setCACertBundle(x509_crt_bundle_start, bundleSize);
   cloudStreamClient.setCACertBundle(x509_crt_bundle_start, bundleSize);
-  uint32_t retryAt = 0, backoff = CLOUD_RETRY_MIN_MS;
+  uint32_t retryAt = 0, lastAttemptAt = 0, backoff = CLOUD_RETRY_MIN_MS;
   bool wasConnected = false;
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(20));
     if (WiFi.status() != WL_CONNECTED) {
       if (wasConnected) { cloudStreamClose(); cloudDbClient.stop(); wasConnected = false; }
+      retryAt = 0;
+      backoff = CLOUD_RETRY_MIN_MS;
       cloudStatusText = "waiting for home Wi-Fi";
-      vTaskDelay(pdMS_TO_TICKS(1000));
+      vTaskDelay(pdMS_TO_TICKS(250));
       continue;
     }
-    if ((int32_t)(millis() - retryAt) < 0) continue;
+    if ((int32_t)(millis() - retryAt) < 0) {
+      // If motor/mode/fault just changed during backoff (e.g. pump resumed after power cut), retry promptly.
+      if (cloudSignInProblem || !cloudUrgentPending() || millis() - lastAttemptAt < CLOUD_RETRY_MIN_MS) {
+        continue;
+      }
+    }
+    lastAttemptAt = millis();
     if (cloudStep()) {
       if (!wasConnected) LOG("[CLOUD] Connected to Firebase (free memory %u bytes)", (unsigned)ESP.getFreeHeap());
       wasConnected = true;
