@@ -522,6 +522,16 @@ const server = createServer(async (req, res) => {
       const initialFw = String(initialStateSnap?.val()?.fw || '');
       const latestFw = String(releaseSnap?.val() || '');
       const alreadyUpToDate = !!(initialFw && latestFw && compareVersions(initialFw, latestFw) >= 0);
+      if (cmd === 'update_firmware' && alreadyUpToDate) {
+        json(res, 200, {
+          commandId: null,
+          status: 'done',
+          reason: 'up_to_date',
+          fw: initialFw,
+          latestFw,
+        });
+        return;
+      }
       const initialOtaAt = Number(initialStateSnap?.val()?.updatedAt) || 0;
       const otaRef = cmd === 'update_firmware' ? db.ref(`devices/${deviceId}/state`) : null;
 

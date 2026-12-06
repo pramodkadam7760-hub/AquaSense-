@@ -909,6 +909,19 @@
         const fwPart = data.fw ? ` · fw v${data.fw}` : '';
         const motorPart = data.motorOn ? ' · Pump ON' : '';
         $('live-meta').innerHTML = `<span class="live-status${isLive ? '' : ' stale'}">${isLive ? '● Live from sensor' : '● Last known reading'}</span><br>${escapeHtml(freshness + sensorStatus + fwPart + motorPart)}`;
+        syncUpdateFirmwareButton(data.fw);
+      }
+      function syncUpdateFirmwareButton(fw) {
+        const btn = document.querySelector('[data-admin-cmd="update_firmware"]');
+        if (!btn) return;
+        const currentFw = String(fw || '').trim();
+        if (currentFw && latestVersion && compareVersions(currentFw, latestVersion) >= 0) {
+          btn.textContent = `Firmware up to date (v${currentFw})`;
+        } else if (latestVersion) {
+          btn.textContent = `Update firmware to v${latestVersion}`;
+        } else {
+          btn.textContent = 'Update firmware (OTA)';
+        }
       }
       function stopLiveStream() {
         liveAbortController?.abort();
@@ -1022,6 +1035,7 @@
         $('cfg-restoreDelaySec').value = a.restoreDelaySec ?? 60;
 
         const fw = st.fw || '';
+        syncUpdateFirmwareButton(fw);
         const oldFw = fw && compareVersions(fw, '1.9.0') < 0;
         $('settings-fw-note').hidden = !oldFw;
         if (oldFw) {
@@ -1238,7 +1252,7 @@
           if (data.status === 'done') {
             const msg = cmd === 'update_firmware'
               ? (data.reason === 'up_to_date'
-                ? 'Controller is already on the latest firmware.'
+                ? `Controller is already on the latest firmware${data.fw ? ` (v${data.fw})` : ''}.`
                 : 'Firmware update started — controller will briefly show offline while restarting into the new version.')
               : `${commandLabel(cmd)}: done.`;
             setNotice(msg, false, $('cmd-notice'));
