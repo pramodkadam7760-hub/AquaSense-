@@ -3,7 +3,7 @@
 // alerts. The page fades from grey into water blue.
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
@@ -53,6 +53,13 @@ export default function HistoryScreen() {
   const { events, clear } = useEvents(deviceId);
   const todayKey = istParts(now).dateKey;
   const [selectedDay, setSelectedDay] = useState<string>(todayKey);
+  const prevTodayRef = useRef(todayKey);
+  useEffect(() => {
+    if (prevTodayRef.current !== todayKey) {
+      if (selectedDay === prevTodayRef.current) setSelectedDay(todayKey);
+      prevTodayRef.current = todayKey;
+    }
+  }, [todayKey, selectedDay]);
   const [filter, setFilter] = useState<Filter>('all');
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);

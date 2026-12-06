@@ -317,8 +317,8 @@ static void runCloudCommand(const CloudCommand& c, CloudAnswer& a) {
     case CloudCmd::UPDATE_FIRMWARE:
       // Installs only with the pump off; the network core checks the release and downloads it
       if (relayOn) { a.reason = "already_running"; break; }
-      otaRequested = true;
       otaCheckNow = true;
+      otaRequested = true;
       a.done = true;
       LOG("[CLOUD] App: update firmware -> checking for a new version");
       break;
@@ -374,6 +374,10 @@ static void runCloudCommand(const CloudCommand& c, CloudAnswer& a) {
       saveConfig();
       rxCount = 0;
       everHeardNode = false;
+      lastReadingValid = false;
+      lastLevelPct = 0;
+      lastDistanceCm = NAN;
+      setupDistanceCm = -0.1f;
       cloudSettingsChanged();
       a.done = true;
       LOG("[CLOUD] Admin: unpaired Tank Node");
@@ -390,6 +394,7 @@ static void runCloudCommand(const CloudCommand& c, CloudAnswer& a) {
 
 // Settings changed in the app. Same checks as the Serial `set` command.
 static void applyAppSettings(const CloudSettings& s) {
+  if (wiz != WZ_OFF) return;
   if (!isfinite(s.fullCm) || !isfinite(s.emptyCm)) { cloudPublishWanted = true; return; }
   Config c = cfg;
   c.fullCm = s.fullCm;       c.emptyCm = s.emptyCm;
@@ -587,7 +592,9 @@ static int cloudRequest(WiFiClientSecure& client, bool keepOpen, const char* met
   return code;
 }
 static int cloudDb(const char* method, const char* sub, const String& body, String* response = nullptr) {
-  return cloudRequest(cloudDbClient, true, method, cloudPath(sub), body, response);
+  String url = cloudPath(sub);
+  if (response == nullptr && strcmp(method, "GET") != 0) url += "&print=silent";
+  return cloudRequest(cloudDbClient, true, method, url, body, response);
 }
 
 static bool cloudSignIn() {
@@ -896,7 +903,10 @@ static bool cloudFetchSettings() {
   l = cloudLocal;
   portEXIT_CRITICAL(&cloudLock);
   if (!cloudSettingsDiffer(app, l)) {
-    if (cloudDirty) { cloudDirty = false; cloudDirtySent = true; }
+    portENTER_CRITICAL(&cloudLock);
+    bool unchanged = !cloudSettingsDiffer(app, cloudLocal);
+    if (unchanged && cloudDirty) { cloudDirty = false; cloudDirtySent = true; }
+    portEXIT_CRITICAL(&cloudLock);
     return true;
   }
   // Changed here and not sent yet, or the newest copy there is ours: ours wins.
@@ -1064,6 +1074,11 @@ static bool cloudServiceSchedules() {
 // ---- command stream (server-sent events) --------------------------------------------------
 static String   cloudLine, cloudEventName, cloudData;
 static bool     cloudStreamOpen = false, cloudStreamFirst = false, cloudLineTooLong = false;
+static bool     cloudStreamChunked = false;
+static uint32_t cloudChunkRem = 0;
+static uint8_t  cloudChunkState = 0;    // 0 = len line, 1 = payload, 2 = crlf after payload
+static char     cloudChunkLenBuf[12];
+static uint8_t  cloudChunkLenPos = 0;
 static uint32_t cloudStreamByteMs = 0;
 static uint32_t cloudStreamRetryAt = 0, cloudStreamBackoff = 0;
 static char     cloudHandled[8][32];
@@ -1086,18 +1101,27 @@ static bool cloudStreamConnect() {
     String status = cloudStreamClient.readStringUntil('\n');
     int code = status.length() > 12 ? status.substring(9, 12).toInt() : 0;
     String location;
+    bool chunked = false;
     for (;;) {                          // headers
       String h = cloudStreamClient.readStringUntil('\n');
       h.trim();
       if (!h.length()) break;
       if (h.startsWith("Location:") || h.startsWith("location:")) location = h.substring(9);
+      String lower = h;
+      lower.toLowerCase();
+      if (lower.startsWith("transfer-encoding:") && lower.indexOf("chunked") >= 0) chunked = true;
       if (!cloudStreamClient.connected() && !cloudStreamClient.available()) break;
     }
     if (code == 200) {
       cloudStreamOpen = true;
       cloudStreamFirst = true;
+      cloudStreamChunked = chunked;
+      cloudChunkRem = 0;
+      cloudChunkState = 0;
+      cloudChunkLenPos = 0;
       cloudStreamByteMs = millis();
       cloudLine = cloudEventName = cloudData = "";
+      cloudLine.reserve(256);
       cloudLineTooLong = false;
       return true;
     }
@@ -1190,8 +1214,18 @@ static bool cloudStreamMessage() {
   cloudStreamFirst = false;
   if (!strcmp(path, "/")) {
     if (!data.is<JsonObjectConst>()) return true;
-    for (JsonPairConst kv : data.as<JsonObjectConst>())
-      if (!cloudExamine(kv.key().c_str(), kv.value(), tidy && cloudEventName == "put")) return false;
+    bool didTidy = false;
+    for (JsonPairConst kv : data.as<JsonObjectConst>()) {
+      bool allowTidy = tidy && cloudEventName == "put" && !didTidy;
+      const char* st = kv.value()["status"] | "";
+      int64_t at = kv.value()["at"] | (int64_t)0;
+      if (allowTidy && strcmp(st, "pending") != 0 && cloudHaveTime && at > 0 &&
+          cloudNow() - at > (int64_t)CLOUD_CLEANUP_AGE_MS) {
+        didTidy = true;
+      }
+      if (!cloudExamine(kv.key().c_str(), kv.value(), allowTidy)) return false;
+      if (!cloudFlushUrgentState()) return false;
+    }
     return true;
   }
   if (strchr(path + 1, '/')) return true;       // a single field changed: nothing new to run
@@ -1213,21 +1247,21 @@ static bool cloudServiceStream() {
     LOG("[CLOUD] Command stream open - app commands arrive live");
   }
   if (!cloudStreamClient.connected()) { cloudStreamClose(); return true; }   // reopen next round
-  int budget = 2048;
-  while (budget-- > 0 && cloudStreamClient.available()) {
-    char ch = (char)cloudStreamClient.read();
-    cloudStreamByteMs = millis();
-    if (ch == '\r') continue;
+  auto feedSseChar = [&](char ch) -> int {
+    if (ch == '\r') return 1;
     if (ch != '\n') {
       if (cloudLine.length() < CLOUD_STREAM_MAX_LINE) cloudLine += ch;
       else cloudLineTooLong = true;
-      continue;
+      return 1;
     }
     if (cloudLine.length() == 0) {              // blank line: the message is complete
       bool ok = cloudStreamMessage();
       cloudEventName = cloudData = "";
-      if (!ok) return false;
-      if (!cloudStreamOpen) return true;
+      cloudLine = "";
+      cloudLineTooLong = false;
+      if (!ok) return -1;
+      if (!cloudStreamOpen) return 0;
+      return 1;
     } else if (cloudLine.startsWith("event:")) {
       cloudEventName = cloudLine.substring(6);
       cloudEventName.trim();
@@ -1237,6 +1271,37 @@ static bool cloudServiceStream() {
     }
     cloudLine = "";
     cloudLineTooLong = false;
+    return 1;
+  };
+  int budget = 2048;
+  while (budget-- > 0 && cloudStreamClient.available()) {
+    char ch = (char)cloudStreamClient.read();
+    cloudStreamByteMs = millis();
+    if (cloudStreamChunked) {
+      if (cloudChunkState == 0) {
+        if (ch == '\r') continue;
+        if (ch == '\n') {
+          cloudChunkLenBuf[cloudChunkLenPos] = '\0';
+          cloudChunkLenPos = 0;
+          if (!cloudChunkLenBuf[0]) continue;
+          cloudChunkRem = (uint32_t)strtoul(cloudChunkLenBuf, nullptr, 16);
+          if (cloudChunkRem == 0) { cloudStreamClose(); return true; }
+          cloudChunkState = 1;
+        } else if (cloudChunkLenPos + 1 < sizeof(cloudChunkLenBuf) && ch != ';') {
+          cloudChunkLenBuf[cloudChunkLenPos++] = ch;
+        }
+        continue;
+      }
+      if (cloudChunkState == 2) {
+        if (ch == '\n') cloudChunkState = 0;
+        continue;
+      }
+      if (cloudChunkRem > 0) cloudChunkRem--;
+      if (cloudChunkRem == 0) cloudChunkState = 2;
+    }
+    int r = feedSseChar(ch);
+    if (r < 0) return false;
+    if (r == 0) return true;
   }
   if (millis() - cloudStreamByteMs > CLOUD_STREAM_IDLE_MS) {
     LOG("[CLOUD] Command stream silent - reconnecting");

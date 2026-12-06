@@ -5,7 +5,7 @@
 // until that succeeds the pump never runs. Its hotspot page keeps the same setup as a backup.
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -46,17 +46,32 @@ function CmInput({
   value,
   onCommit,
   label,
+  flushRef,
 }: {
   value: number;
   onCommit: (cm: number) => void;
   label: string;
+  flushRef?: MutableRefObject<(() => number | null) | null>;
 }) {
   const [text, setText] = useState<string | null>(null); // null = show the current value
-  const commit = () => {
+  const commit = (): number | null => {
     const n = Number((text ?? '').replace(',', '.'));
-    if (text != null && Number.isFinite(n) && n > 0) onCommit(Math.round(n));
+    if (text != null && Number.isFinite(n) && n > 0) {
+      const rounded = Math.round(n);
+      onCommit(rounded);
+      setText(null);
+      return rounded;
+    }
     setText(null);
+    return null;
   };
+  useEffect(() => {
+    if (!flushRef) return;
+    flushRef.current = commit;
+    return () => {
+      flushRef.current = null;
+    };
+  });
   return (
     <TextField
       value={text ?? String(value)}
@@ -105,6 +120,7 @@ export default function TankSetupScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const flushCmRef = useRef<(() => number | null) | null>(null);
 
   const offline = !state || isOffline(state, now);
   const reading =
@@ -144,9 +160,14 @@ export default function TankSetupScreen() {
     if (s === 'full' || s === 'review') setScaleCm(diagramScaleCm(empty, reading));
     setStep(s);
   };
-  const back = () => go(STEPS[Math.max(0, index - 1)] ?? 'sensor');
+  const back = () => {
+    flushCmRef.current?.();
+    go(STEPS[Math.max(0, index - 1)] ?? 'sensor');
+  };
   const next = () => {
-    if (step === 'empty' && reading != null && reading > empty + BEYOND_EMPTY_CM) {
+    const flushed = flushCmRef.current?.();
+    const effectiveEmpty = step === 'empty' && flushed != null ? clampEmptyCm(flushed) : empty;
+    if (step === 'empty' && reading != null && reading > effectiveEmpty + BEYOND_EMPTY_CM) {
       setError(t('setup.readingBeyondEmpty'));
       return;
     }
@@ -239,7 +260,7 @@ export default function TankSetupScreen() {
       <View style={styles.row}>
         <Muted style={styles.flex}>{t('setup.orType')}</Muted>
         <View style={styles.typeWrap}>
-          <CmInput value={value} onCommit={onSet} label={label} />
+          <CmInput value={value} onCommit={onSet} label={label} flushRef={flushCmRef} />
         </View>
       </View>
       {reading != null && (

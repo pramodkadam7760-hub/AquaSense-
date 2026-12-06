@@ -1,6 +1,6 @@
 // Notification settings — spec 7.6 T5. Stored locally until phase 6 syncs them to Firebase.
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
@@ -59,9 +59,11 @@ export default function NotificationSettingsScreen() {
   const count = ITEMS.filter((i) => prefs[i.key]).length;
   const [pushEnabled, setPushEnabled] = useState(false);
   const [enabling, setEnabling] = useState(false);
+  const dirtyRef = useRef<Set<keyof NotificationPrefs>>(new Set());
 
   useEffect(() => {
     let active = true;
+    dirtyRef.current.clear();
     void notificationsAllowed()
       .then((allowed) => {
         if (active) setPushEnabled(allowed);
@@ -73,7 +75,9 @@ export default function NotificationSettingsScreen() {
           if (!active) return;
           // alerts added later (leak, pump health) are on until switched off
           const effective = { ...DEFAULT_NOTIFICATION_PREFS, ...saved };
-          for (const item of ITEMS) setPref(item.key, effective[item.key]);
+          for (const item of ITEMS) {
+            if (!dirtyRef.current.has(item.key)) setPref(item.key, effective[item.key]);
+          }
         })
         .catch(() => undefined);
     }
@@ -139,7 +143,8 @@ export default function NotificationSettingsScreen() {
             label={t(`notifications.${i.key}`)}
             value={prefs[i.key]}
             onValueChange={(v) => {
-              const next = { ...prefs, [i.key]: v };
+              dirtyRef.current.add(i.key);
+              const next = { ...useAppStore.getState().notificationPrefs, [i.key]: v };
               setPref(i.key, v);
               if (userId) {
                 void saveNotificationSettings(userId, next).catch(() =>

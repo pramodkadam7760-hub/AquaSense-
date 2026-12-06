@@ -362,9 +362,13 @@ export function claimUpdates(
  * user's link, schedules, history and the owner's pump size and electricity price are cleared;
  * settings stay with the tank.
  */
-export function releaseUpdates(uid: string, deviceId: string): Record<string, unknown> {
+export function releaseUpdates(
+  uid: string,
+  deviceId: string,
+  memberUids: string[] = [],
+): Record<string, unknown> {
   const d = `devices/${deviceId}`;
-  return {
+  const updates: Record<string, unknown> = {
     [`${d}/info/ownerUid`]: null,
     [`${d}/info/claimedAt`]: null,
     [`${d}/info/pumpWatts`]: null,
@@ -374,10 +378,17 @@ export function releaseUpdates(uid: string, deviceId: string): Record<string, un
     [`${d}/members`]: null,
     [`${d}/public/claimed`]: false,
     [`${d}/schedules`]: null,
+    [`${d}/commands`]: null,
     [`${d}/events`]: null,
     [`${d}/levels`]: null,
     [`users/${uid}/devices/${deviceId}`]: null,
   };
+  for (const memberUid of memberUids) {
+    if (!memberUid || memberUid === uid) continue;
+    updates[`${d}/claim/${memberUid}`] = null;
+    updates[`users/${memberUid}/devices/${deviceId}`] = null;
+  }
+  return updates;
 }
 
 const SHARE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

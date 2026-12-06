@@ -118,6 +118,11 @@ function SensorDiagram({
 }
 
 export default function AdvancedSettingsScreen() {
+  const { deviceId } = useSelectedDevice();
+  return <AdvancedSettingsInner key={deviceId ?? 'none'} />;
+}
+
+function AdvancedSettingsInner() {
   const { t, i18n } = useTranslation();
   const { colors, typography } = useTheme();
   const [showDiag, setShowDiag] = useState(false);

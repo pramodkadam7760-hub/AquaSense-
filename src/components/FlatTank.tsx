@@ -4,7 +4,7 @@
 // Green line = pump stops (stopPct), orange line = refill starts (startPct; pulses when below it).
 // Drawn in a 200 × 260 box and scaled to `width`.
 import * as Haptics from 'expo-haptics';
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { memo, useEffect, useId, useRef, type ReactNode } from 'react';
 import {
   Pressable,
   View,
@@ -150,7 +150,7 @@ function Droplet({
   return <AnimatedCircle r={1.8} fill={color} animatedProps={props} />;
 }
 
-export function FlatTank({
+export const FlatTank = memo(function FlatTank({
   level,
   width = 200,
   stopPct,
@@ -186,12 +186,14 @@ export function FlatTank({
   const { colors } = useTheme();
   const reduce = useReducedMotion();
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const showFlow = pumping && !muted;
+  const low = level != null && startPct != null && level < startPct && !muted;
   const lv = useSharedValue(level ?? 0);
-  const wave1 = useLoop(pumping ? 1600 : 3600);
-  const wave2 = useLoop(pumping ? 2400 : 5200);
-  const flow = useLoop(500);
-  const fizz = useLoop(2400);
-  const pulse = useLoop(900, { reverse: true });
+  const wave1 = useLoop(pumping ? 1600 : 3600, { active: !muted });
+  const wave2 = useLoop(pumping ? 2400 : 5200, { active: !muted });
+  const flow = useLoop(500, { active: showFlow });
+  const fizz = useLoop(2400, { active: showFlow });
+  const pulse = useLoop(900, { reverse: true, active: low });
   const tilt = useTilt(interactive && !muted);
   const boost = useSharedValue(0);
   const ripple = useSharedValue(0);
@@ -236,7 +238,6 @@ export function FlatTank({
       strokeOpacity: ripple.value > 0 && ripple.value < 1 ? (1 - ripple.value) * 0.9 : 0,
     };
   });
-  const low = level != null && startPct != null && level < startPct && !muted;
   const refillProps = useAnimatedProps(() => ({
     opacity: low && !reduce ? 0.35 + pulse.value * 0.65 : 1,
   }));
@@ -256,7 +257,6 @@ export function FlatTank({
   };
 
   const water = muted ? [colors.offline, colors.offline] : low ? colors.waterLow : colors.water;
-  const showFlow = pumping && !muted;
   const touchable = interactive || !!onPress;
 
   const svg = (
@@ -424,4 +424,4 @@ export function FlatTank({
       {svg}
     </View>
   );
-}
+});

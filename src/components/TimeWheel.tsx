@@ -88,16 +88,28 @@ export function Wheel({
   const y = useSharedValue(index * ITEM_H);
   const settled = useRef(index);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const programmaticTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const programmaticScroll = useRef(false);
+
+  const beginProgrammaticScroll = () => {
+    programmaticScroll.current = true;
+    if (programmaticTimer.current) clearTimeout(programmaticTimer.current);
+    programmaticTimer.current = setTimeout(() => {
+      programmaticScroll.current = false;
+    }, 300);
+  };
 
   useEffect(() => {
     if (settled.current === index) return;
     settled.current = index;
+    beginProgrammaticScroll();
     ref.current?.scrollTo({ y: index * ITEM_H, animated: true });
   }, [index]);
 
   useEffect(
     () => () => {
       if (timer.current) clearTimeout(timer.current);
+      if (programmaticTimer.current) clearTimeout(programmaticTimer.current);
     },
     [],
   );
@@ -111,13 +123,17 @@ export function Wheel({
 
   const settle = (offset: number) => {
     const i = clampIndex(Math.round(offset / ITEM_H), labels.length);
-    if (Math.abs(offset - i * ITEM_H) > 1) ref.current?.scrollTo({ y: i * ITEM_H, animated: true });
+    if (Math.abs(offset - i * ITEM_H) > 1) {
+      beginProgrammaticScroll();
+      ref.current?.scrollTo({ y: i * ITEM_H, animated: true });
+    }
     select(i);
   };
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const offset = e.nativeEvent.contentOffset.y;
     y.value = offset;
+    if (programmaticScroll.current) return;
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => settle(offset), SETTLE_MS);
   };
@@ -128,6 +144,8 @@ export function Wheel({
   };
 
   const tapTo = (i: number) => {
+    if (timer.current) clearTimeout(timer.current);
+    beginProgrammaticScroll();
     ref.current?.scrollTo({ y: i * ITEM_H, animated: true });
     select(i);
   };

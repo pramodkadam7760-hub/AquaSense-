@@ -77,9 +77,19 @@ async function readJson(req) {
   let body = '';
   for await (const chunk of req) {
     body += chunk;
-    if (body.length > 4096) throw new Error('Request too large');
+    if (body.length > 4096) {
+      const err = new Error('Request too large');
+      err.statusCode = 413;
+      throw err;
+    }
   }
-  return JSON.parse(body || '{}');
+  try {
+    return JSON.parse(body || '{}');
+  } catch {
+    const err = new Error('Invalid JSON request body.');
+    err.statusCode = 400;
+    throw err;
+  }
 }
 
 async function requireAdmin(req, res) {
@@ -89,7 +99,7 @@ async function requireAdmin(req, res) {
     return false;
   }
   try {
-    const decoded = await auth.verifyIdToken(token);
+    const decoded = await auth.verifyIdToken(token, true);
     if (decoded.admin !== true) {
       json(res, 403, { error: 'This account does not have admin access.' });
       return false;
@@ -160,7 +170,10 @@ function refreshFleetOnlineTransitions() {
   }
 }
 
+let syncFleetRunning = false;
 async function syncFleetStateSubscriptions() {
+  if (syncFleetRunning) return;
+  syncFleetRunning = true;
   try {
     const ids = (await listDeviceIds()).filter(validDeviceId);
     const current = new Set(ids);
@@ -184,24 +197,26 @@ async function syncFleetStateSubscriptions() {
     }
   } catch (error) {
     console.error('Could not refresh controller status subscriptions:', error);
+  } finally {
+    syncFleetRunning = false;
   }
 }
 
 async function loadDevices() {
-  const ids = await listDeviceIds();
+  const ids = (await listDeviceIds()).filter(validDeviceId);
   const now = Date.now();
   const result = [];
-  // Fetch only the small info/state records, not each controller's full event and level history.
-  // Batches keep the request burst bounded as the fleet grows.
+  // Fetch only small info/latest events, reusing live fleetStateCache when already subscribed.
   for (let start = 0; start < ids.length; start += 25) {
     const batch = await Promise.all(ids.slice(start, start + 25).map(async (id) => {
+      const cachedState = fleetStateCache.get(id);
       const [infoSnap, stateSnap, eventsSnap] = await Promise.all([
         db.ref(`devices/${id}/info`).get(),
-        db.ref(`devices/${id}/state`).get(),
+        cachedState ? Promise.resolve(null) : db.ref(`devices/${id}/state`).get(),
         db.ref(`devices/${id}/events`).orderByChild('at').limitToLast(20).get(),
       ]);
       const info = infoSnap.val() ?? {};
-      const state = stateSnap.val() ?? {};
+      const state = cachedState ?? stateSnap?.val() ?? {};
       const events = eventsSnap.val() ?? {};
       const updatedAt = Number(state.updatedAt) || 0;
       const online = updatedAt > 0 && now - updatedAt <= OFFLINE_AFTER_MS;
@@ -365,6 +380,7 @@ const server = createServer(async (req, res) => {
       });
       res.write('retry: 5000\n\n');
       const sendState = (snapshot) => {
+        if (res.destroyed || res.writableEnded) return;
         const state = snapshot.val() ?? {};
         const updatedAt = Number(state.updatedAt) || 0;
         res.write(`data: ${JSON.stringify({
@@ -380,9 +396,18 @@ const server = createServer(async (req, res) => {
           fault: state.fault && state.fault !== 'none' ? state.fault : null,
         })}\n\n`);
       };
-      const onError = () => res.end();
+      const keepAlive = setInterval(() => {
+        if (!res.destroyed && !res.writableEnded) res.write(': keep-alive\n\n');
+      }, 25_000);
+      const onError = () => {
+        clearInterval(keepAlive);
+        if (!res.destroyed && !res.writableEnded) res.end();
+      };
       stateRef.on('value', sendState, onError);
-      res.on('close', () => stateRef.off('value', sendState));
+      res.on('close', () => {
+        clearInterval(keepAlive);
+        stateRef.off('value', sendState);
+      });
       return;
     }
     if (req.method === 'GET' && url.pathname === '/api/status') {
@@ -417,12 +442,11 @@ const server = createServer(async (req, res) => {
         return;
       }
       const body = await readJson(req);
-      const [maxRunSnap, stateSnap, existingAdminSnap] = await Promise.all([
+      const [maxRunSnap, stateSnap] = await Promise.all([
         db.ref(`devices/${deviceId}/config/maxRunMin`).get(),
         db.ref(`devices/${deviceId}/state/fw`).get(),
-        db.ref(`devices/${deviceId}/adminConfig/nodeId`).get(),
       ]);
-      const maxRunRaw = Number(maxRunSnap.val());
+      const maxRunRaw = maxRunSnap.val() == null ? null : Number(maxRunSnap.val());
       const parsed = validateAdminSettingsPayload(body, Number.isFinite(maxRunRaw) ? maxRunRaw : null);
       if (!parsed.ok) {
         json(res, 400, { error: parsed.error });
@@ -430,9 +454,10 @@ const server = createServer(async (req, res) => {
       }
       const now = Date.now();
       const updatedBy = `admin_${adminUser.uid}`;
-      const existingNodeId = Number(existingAdminSnap.val()) || 0;
-      const adminWrite = { ...parsed.adminConfig, nodeId: existingNodeId, updatedAt: now, updatedBy };
-      await db.ref(`devices/${deviceId}/adminConfig`).set(adminWrite);
+      const adminPatch = { ...parsed.adminConfig, updatedAt: now, updatedBy };
+      await db.ref(`devices/${deviceId}/adminConfig`).update(adminPatch);
+      const savedAdminSnap = await db.ref(`devices/${deviceId}/adminConfig`).get();
+      const adminWrite = savedAdminSnap.val() ?? adminPatch;
 
       const fw = String(stateSnap.val() || '');
       const supportsLiveAdminSync = compareVersions(fw, '1.9.0') >= 0;
@@ -487,11 +512,16 @@ const server = createServer(async (req, res) => {
         payload.minutes = mins;
       }
 
-      const initialStateSnap =
+      const [initialStateSnap, releaseSnap] =
         cmd === 'update_firmware'
-          ? await db.ref(`devices/${deviceId}/state`).get()
-          : null;
+          ? await Promise.all([
+              db.ref(`devices/${deviceId}/state`).get(),
+              db.ref('firmware/controller/version').get(),
+            ])
+          : [null, null];
       const initialFw = String(initialStateSnap?.val()?.fw || '');
+      const latestFw = String(releaseSnap?.val() || '');
+      const alreadyUpToDate = !!(initialFw && latestFw && compareVersions(initialFw, latestFw) >= 0);
       const initialOtaAt = Number(initialStateSnap?.val()?.updatedAt) || 0;
       const otaRef = cmd === 'update_firmware' ? db.ref(`devices/${deviceId}/state`) : null;
 
@@ -499,18 +529,25 @@ const server = createServer(async (req, res) => {
       const timeoutMs = cmd === 'update_firmware' ? 25_000 : 10_000;
       const result = await new Promise((resolve) => {
         let settled = false;
-        let sawOtaActivity = false;
+        const onResClose = () => {
+          if (!res.writableFinished) finish({ status: 'closed', reason: null });
+        };
         const finish = (outcome) => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
           cmdRef.off('value', onVal);
           if (otaRef) otaRef.off('value', onOtaState);
+          res.off('close', onResClose);
           resolve(outcome);
         };
         const onVal = (snap) => {
           const val = snap.val();
           if (!val || val.status === 'pending') return;
+          if (cmd === 'update_firmware' && val.status === 'done' && !val.reason && alreadyUpToDate) {
+            finish({ status: 'done', reason: 'up_to_date' });
+            return;
+          }
           finish({ status: val.status, reason: val.reason ?? null });
         };
         const onOtaState = (snap) => {
@@ -530,20 +567,16 @@ const server = createServer(async (req, res) => {
             otaStatus === 'up_to_date' ||
             fwChanged
           ) {
-            sawOtaActivity = true;
             finish({ status: 'done', reason: otaStatus === 'up_to_date' ? 'up_to_date' : 'ota_started' });
           }
         };
         const timer = setTimeout(() => {
           void cmdRef.remove().catch(() => undefined);
-          finish({
-            status: sawOtaActivity ? 'done' : 'timeout',
-            reason: sawOtaActivity ? 'ota_started' : null,
-          });
+          finish({ status: 'timeout', reason: null });
         }, timeoutMs);
         cmdRef.on('value', onVal, () => finish({ status: 'timeout', reason: null }));
         if (otaRef) otaRef.on('value', onOtaState, () => undefined);
-        req.on('close', () => finish({ status: 'closed', reason: null }));
+        res.on('close', onResClose);
         void cmdRef.set(payload).catch(() => finish({ status: 'error', reason: 'write_failed' }));
       });
       if (result.status === 'closed') return;
@@ -603,6 +636,14 @@ const server = createServer(async (req, res) => {
       };
       if (typeof ownerUid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(ownerUid)) {
         updates[`users/${ownerUid}/devices/${deviceId}`] = null;
+      }
+      const membersVal = deviceSnap.child('members').val();
+      if (membersVal && typeof membersVal === 'object') {
+        for (const memberUid of Object.keys(membersVal)) {
+          if (/^[A-Za-z0-9_-]{1,128}$/.test(memberUid)) {
+            updates[`users/${memberUid}/devices/${deviceId}`] = null;
+          }
+        }
       }
       await db.ref().update(updates);
       removeFleetStateSubscription(deviceId);
@@ -741,6 +782,10 @@ const server = createServer(async (req, res) => {
     }
     json(res, 404, { error: 'Not found' });
   } catch (error) {
+    if (error?.statusCode === 400 || error?.statusCode === 413) {
+      json(res, error.statusCode, { error: error.message });
+      return;
+    }
     console.error('Dashboard request failed:', error);
     json(res, 500, { error: 'Could not load controller data. Try again shortly.' });
   }

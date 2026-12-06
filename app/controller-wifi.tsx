@@ -58,6 +58,7 @@ export default function ControllerWifiScreen() {
   const [error, setError] = useState<string | null>(null);
   const [doneAt, setDoneAt] = useState(0);
   const joined = useRef(false);
+  const mounted = useRef(true);
 
   // The hotspot password from the QR code, if this phone scanned it
   useEffect(() => {
@@ -68,6 +69,7 @@ export default function ControllerWifiScreen() {
   // Never leave the phone stuck on the controller's hotspot (no internet there)
   useEffect(
     () => () => {
+      mounted.current = false;
       if (joined.current) void leaveHotspot();
     },
     [],
@@ -105,15 +107,22 @@ export default function ControllerWifiScreen() {
     setPhase('joining');
     try {
       await joinHotspot(deviceId, k);
+      if (!mounted.current) {
+        void leaveHotspot();
+        return;
+      }
       joined.current = true;
       await controllerApi.info(k); // checks the password before going on
+      if (!mounted.current) return;
       await rememberHotspotKey(deviceId, k);
+      if (!mounted.current) return;
       setKey(k);
       setPhase('networks');
       await scan(k);
     } catch (e) {
       if (joined.current) await leaveHotspot();
       joined.current = false;
+      if (!mounted.current) return;
       setPhase('start');
       fail(e);
     }
@@ -242,7 +251,7 @@ export default function ControllerWifiScreen() {
           {!scanning && networks.length === 0 && <Muted>{t('ctrlWifi.noneFound')}</Muted>}
           {networks.map((n, i) => (
             <Row
-              key={n.ssid}
+              key={`${n.ssid}-${i}`}
               icon={signalIcon(n.rssi)}
               label={n.ssid}
               value={n.secure ? undefined : t('ctrlWifi.open')}

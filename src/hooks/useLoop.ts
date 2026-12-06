@@ -9,13 +9,20 @@ import {
   withTiming,
 } from 'react-native-reanimated';
 
-/** Repeating 0→1 progress (or back and forth). Stays at 0 when Reduce Motion is on. */
-export function useLoop(durationMs: number, opts: { reverse?: boolean; delayMs?: number } = {}) {
+/** Repeating 0→1 progress (or back and forth). Paused at 0 when inactive or Reduce Motion is on. */
+export function useLoop(
+  durationMs: number,
+  opts: { reverse?: boolean; delayMs?: number; active?: boolean } = {},
+) {
   const reduce = useReducedMotion();
   const p = useSharedValue(0);
-  const { reverse = false, delayMs = 0 } = opts;
+  const { reverse = false, delayMs = 0, active = true } = opts;
   useEffect(() => {
-    if (reduce) return;
+    if (reduce || !active) {
+      cancelAnimation(p);
+      p.value = 0;
+      return;
+    }
     p.value = withDelay(
       delayMs,
       withRepeat(
@@ -28,6 +35,6 @@ export function useLoop(durationMs: number, opts: { reverse?: boolean; delayMs?:
       ),
     );
     return () => cancelAnimation(p);
-  }, [reduce, durationMs, reverse, delayMs, p]);
+  }, [reduce, active, durationMs, reverse, delayMs, p]);
   return p;
 }

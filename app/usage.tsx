@@ -37,7 +37,8 @@ export default function UsageScreen() {
   const language = i18n.resolvedLanguage;
   const { colors, typography } = useTheme();
   const now = useNow(60_000);
-  const { deviceId, info } = useSelectedDevice();
+  const { deviceId, info, role } = useSelectedDevice();
+  const isOwner = role === 'owner';
   const since = addDays(istStartOfDay(now), -LOAD_DAYS);
   const { events, loading } = useEventsSince(deviceId, since);
   const [period, setPeriod] = useState<Period>('week');
@@ -45,7 +46,10 @@ export default function UsageScreen() {
   const [picked, setPicked] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
 
-  const pump = { pumpWatts: info?.pumpWatts ?? null, pricePaise: info?.pricePaise ?? null };
+  const pump = useMemo(
+    () => ({ pumpWatts: info?.pumpWatts ?? null, pricePaise: info?.pricePaise ?? null }),
+    [info?.pumpWatts, info?.pricePaise],
+  );
   const hasCost = !!pump.pumpWatts && pump.pricePaise != null;
   const { days, summary } = useMemo(
     () =>
@@ -69,29 +73,30 @@ export default function UsageScreen() {
       : t('time.durMin', { n: minutes });
   };
   const dayCost = (runSec: number) => formatRupees(costRupees(runSec, pump) ?? 0);
-  const weekday = (dayStart: number) =>
-    (language === 'en' ? dayShort : dayCompact)(t, istParts(dayStart).day);
-
-  const bars = days.map((d, i) => {
-    const value = showCost ? (costRupees(d.runSec, pump) ?? 0) : d.litres;
-    const label =
-      period === 'week'
-        ? d.dateKey === todayKey
-          ? t('history.todayShort')
-          : weekday(d.dayStart)
-        : (days.length - 1 - i) % 5 === 0
-          ? String(Number(d.dateKey.slice(-2)))
-          : '';
-    return {
-      key: d.dateKey,
-      label,
-      value,
-      a11y: t('usage.a11yBar', {
-        day: formatDayIst(d.dayStart, language),
-        value: showCost ? formatRupees(value) : formatLitres(value),
-      }),
-    };
-  });
+  const bars = useMemo(() => {
+    const weekday = (dayStart: number) =>
+      (language === 'en' ? dayShort : dayCompact)(t, istParts(dayStart).day);
+    return days.map((d, i) => {
+      const value = showCost ? (costRupees(d.runSec, pump) ?? 0) : d.litres;
+      const label =
+        period === 'week'
+          ? d.dateKey === todayKey
+            ? t('history.todayShort')
+            : weekday(d.dayStart)
+          : (days.length - 1 - i) % 5 === 0
+            ? String(Number(d.dateKey.slice(-2)))
+            : '';
+      return {
+        key: d.dateKey,
+        label,
+        value,
+        a11y: t('usage.a11yBar', {
+          day: formatDayIst(d.dayStart, language),
+          value: showCost ? formatRupees(value) : formatLitres(value),
+        }),
+      };
+    });
+  }, [days, showCost, pump, period, todayKey, t, language]);
 
   const change = summary.changePct;
   const changeKey = period === 'week' ? 'Week' : 'Month';
@@ -189,7 +194,7 @@ export default function UsageScreen() {
         )}
       </GlassCard>
 
-      {deviceId && info && (
+      {deviceId && info && (hasCost || isOwner) && (
         <GlassCard enter={2} style={styles.gap}>
           <View style={styles.elecHead}>
             <IconTile
@@ -216,7 +221,7 @@ export default function UsageScreen() {
                   : t('usage.setupBody')}
               </Text>
             </View>
-            {hasCost && (
+            {hasCost && isOwner && (
               <Pressable
                 onPress={() => setEditing((e) => !e)}
                 accessibilityRole="button"
@@ -229,7 +234,7 @@ export default function UsageScreen() {
               </Pressable>
             )}
           </View>
-          {(!hasCost || editing) && (
+          {isOwner && (!hasCost || editing) && (
             <ElectricityForm deviceId={deviceId} info={info} onSaved={() => setEditing(false)} />
           )}
         </GlassCard>

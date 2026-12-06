@@ -25,7 +25,7 @@ import { useTheme } from '@/theme';
 export default function AboutScreen() {
   const { t, i18n } = useTranslation();
   const { colors, typography } = useTheme();
-  const { deviceId, info } = useSelectedDevice();
+  const { deviceId, info, role } = useSelectedDevice();
   const version = Constants.expoConfig?.version ?? '0.0.0';
   // Over-the-air updates keep the version number; this shows which update is running.
   const update =
@@ -80,7 +80,8 @@ export default function AboutScreen() {
     }
   }, [otaBusy, ota, fw]);
 
-  const canUpdate = !USE_MOCK && !!deviceId && !!release && updateAvailable(fw, release.version);
+  const canUpdate =
+    !USE_MOCK && role === 'owner' && !!deviceId && !!release && updateAvailable(fw, release.version);
   const otaText = !ota
     ? undefined
     : ota.status === 'failed'

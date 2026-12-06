@@ -330,7 +330,7 @@ export default function HomeScreen() {
             <FaultBanner fault={fault} maxRunMin={config?.maxRunMin ?? DEFAULT_CONFIG.maxRunMin} />
           )}
 
-          {state?.setupDone === false && !offline && (
+          {state?.setupDone === false && !offline && role === 'owner' && (
             <GlassCard style={styles.setupCard} enter={1}>
               <Text style={[typography.bodyStrong, { color: colors.text }]}>
                 {t('setup.finishTitle')}

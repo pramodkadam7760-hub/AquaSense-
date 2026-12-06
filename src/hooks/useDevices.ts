@@ -75,6 +75,8 @@ export function useSelectedDevice(): {
   };
 }
 
+const EMPTY_MEMBERS: DeviceMember[] = [];
+
 const subscribeMembers = (id: string, cb: (m: DeviceMember[]) => void) =>
   deviceService.subscribeMembers(id, cb);
 
@@ -82,7 +84,7 @@ export function useDeviceMembers(deviceId: string | null): {
   members: DeviceMember[];
   loading: boolean;
 } {
-  const { value, loading } = useSubscription(deviceId, 0, subscribeMembers, []);
+  const { value, loading } = useSubscription(deviceId, 0, subscribeMembers, EMPTY_MEMBERS);
   return { members: value, loading };
 }
 

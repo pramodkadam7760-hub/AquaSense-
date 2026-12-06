@@ -22,6 +22,18 @@ import { useHeaderGradient } from '@/hooks/useHeaderGradient';
 import { NoInternetBanner } from './OfflineBanner';
 import { useTheme } from '@/theme';
 
+function BlueHeaderBand({ height }: { height: number }) {
+  const headerColors = useHeaderGradient();
+  return (
+    <LinearGradient
+      colors={headerColors}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 0.4, y: 1 }}
+      style={[styles.blueTop, { height }]}
+    />
+  );
+}
+
 export function Screen({
   children,
   scroll = true,
@@ -47,7 +59,6 @@ export function Screen({
   offlineBanner?: boolean;
 }) {
   const { colors } = useTheme();
-  const headerColors = useHeaderGradient();
   const insets = useSafeAreaInsets();
   const tabBar = useContext(BottomTabBarHeightContext);
   const bottomPad = (tabBar ?? insets.bottom) + 24;
@@ -61,14 +72,7 @@ export function Screen({
           style={StyleSheet.absoluteFill}
         />
       )}
-      {blueTop != null && (
-        <LinearGradient
-          colors={headerColors}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 0.4, y: 1 }}
-          style={[styles.blueTop, { height: insets.top + blueTop }]}
-        />
-      )}
+      {blueTop != null && <BlueHeaderBand height={insets.top + blueTop} />}
       <SafeAreaView edges={['top', 'left', 'right']} style={styles.flex}>
         {header}
         {scroll ? (

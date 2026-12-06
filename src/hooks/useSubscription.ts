@@ -72,8 +72,6 @@ export function useSubscription<T>(
     } else if (refreshKey > entry.lastRefreshKey) {
       entry.lastRefreshKey = refreshKey;
       start();
-    } else if (entry.hasValue) {
-      notify();
     }
 
     return () => {

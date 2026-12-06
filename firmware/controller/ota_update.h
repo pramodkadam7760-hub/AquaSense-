@@ -32,6 +32,7 @@ struct OtaRelease { char version[16]; char url[160]; uint32_t size; char md5[33]
 static OtaRelease otaRelease = {};
 static bool       otaChecked = false;
 static uint32_t   otaCheckedAt = 0, otaAutoRetryAt = 0;
+static bool       otaAutoRetryActive = false;
 static bool       otaPendingVerify = false;      // core 1 only
 static bool       otaJustUpdated = false;        // core 1 only: send "firmware_updated" once verified
 
@@ -58,13 +59,15 @@ static void otaBoot() {
     if (to == FW_VERSION) {
       otaJustUpdated = true;
       LOG("[OTA] Running new firmware %s - checking it works before keeping it", FW_VERSION);
+      // Keep "otaTo" in NVS until probation passes so a mid-probation rollback still reports it.
+      if (!otaPendingVerify) prefs.remove("otaTo");
     } else {
       strlcpy(otaTarget, to.c_str(), sizeof(otaTarget));
       otaError = "rolled_back";
       otaStatus = "failed";
       LOG("[OTA] Update to %s did not work - back on %s", to.c_str(), FW_VERSION);
+      prefs.remove("otaTo");
     }
-    prefs.remove("otaTo");
   }
 }
 
@@ -87,6 +90,7 @@ static void otaService(bool cloudOk) {
   if (millis() > OTA_VERIFY_AFTER_MS && (cloudOk || !cloudProject)) {
     esp_ota_mark_app_valid_cancel_rollback();
     otaPendingVerify = false;
+    prefs.remove("otaTo");
     LOG("[OTA] Firmware %s works - update kept", FW_VERSION);
   } else if (millis() > OTA_ROLLBACK_AFTER_MS && !relayOn) {
     LOG("[OTA] Firmware %s could not get online - going back to the previous version", FW_VERSION);
@@ -138,6 +142,7 @@ static void otaFail(const char* why) {
   otaProgress = -1;
   otaRequested = false;
   otaAutoRetryAt = millis() + OTA_AUTO_RETRY_MS;
+  otaAutoRetryActive = true;
   LOG("[OTA] Update to %s stopped: %s", otaTarget, why);
 }
 
@@ -157,7 +162,6 @@ class OtaSink : public Stream {
     if (pct / 10 != shown_ / 10) {                         // every 10 %
       shown_ = pct;
       otaProgress = pct;
-      cloudServiceState();
     }
     return w;
   }
@@ -181,6 +185,9 @@ static void otaInstall() {
   LOG("[OTA] Downloading firmware %s (%lu bytes)", r.version, (unsigned long)r.size);
   cloudServiceAnswers();                                   // send any pending "done" reply first
   cloudServiceState();                                     // the app shows "Downloading"
+  // Close background Firebase TLS sessions so only 1 TLS socket uses DRAM during download.
+  cloudStreamClose();
+  cloudDbClient.stop();
 
   HTTPClient http;
   http.setReuse(false);
@@ -221,13 +228,14 @@ static void otaInstall() {
 // From cloudStep() on core 0, after state / events / settings.
 static bool otaServiceCloud() {
   if (otaRestartWanted) return true;                       // installed, waiting for core 1
-  bool due = !otaChecked || millis() - otaCheckedAt >= OTA_CHECK_EVERY_MS || otaCheckNow;
+  bool checkNow = otaCheckNow;
+  bool due = !otaChecked || millis() - otaCheckedAt >= OTA_CHECK_EVERY_MS || checkNow;
   if (due) {
     otaCheckNow = false;
     if (!otaCheckRelease()) return false;
   }
   bool newer = otaRelease.version[0] && fwCompare(otaRelease.version, FW_VERSION) > 0;
-  if (otaRequested && !newer) {
+  if (otaRequested && !newer && !otaCheckNow) {
     otaRequested = false;
     otaError = nullptr;
     otaStatus = "up_to_date";
@@ -235,8 +243,9 @@ static bool otaServiceCloud() {
     cloudServiceState();
     return true;
   }
+  if (otaAutoRetryActive && (int32_t)(millis() - otaAutoRetryAt) >= 0) otaAutoRetryActive = false;
   bool automatic = otaRelease.autoInstall && millis() > 10UL * 60000UL &&
-                   (int32_t)(millis() - otaAutoRetryAt) >= 0 && !otaPendingVerify;
+                   !otaAutoRetryActive && !otaPendingVerify;
   if (newer && (otaRequested || automatic) && otaPumpIdle()) otaInstall();
   return true;
 }

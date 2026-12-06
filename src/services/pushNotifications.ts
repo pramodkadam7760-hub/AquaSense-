@@ -179,14 +179,17 @@ export async function ensurePushNotificationsPrompted(uid: string): Promise<void
   await enablePushNotifications(uid);
 }
 
-/** Remove this app installation's token after sign-out to avoid sending alerts to the wrong account. */
+/** Remove this app installation's token after sign-out without blocking offline logouts. */
 export async function unregisterPushNotifications(): Promise<void> {
   const registration = await getLocalRegistration();
+  await AsyncStorage.removeItem(REGISTRATION_KEY).catch(() => undefined);
+  await AsyncStorage.removeItem(LOCALE_SYNC_KEY).catch(() => undefined);
   if (registration && !USE_MOCK && Platform.OS !== 'web') {
-    await removeRegistration(registration);
+    await Promise.race([
+      removeRegistration(registration).catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+    ]);
   }
-  await AsyncStorage.removeItem(REGISTRATION_KEY);
-  await AsyncStorage.removeItem(LOCALE_SYNC_KEY);
 }
 
 export async function readNotificationSettings(

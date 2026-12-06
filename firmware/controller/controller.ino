@@ -100,7 +100,7 @@
 // ============================================================================
 //  FIXED PRODUCT CONSTANTS
 // ============================================================================
-#define FW_VERSION              "1.9.3"
+#define FW_VERSION              "1.9.4"
 #define SENSOR_BLIND_ZONE_CM    20.0f     // AJ-SR04M cannot see closer than this
 #define START_CONFIRM_COUNT     2         // consecutive low readings before start
 #define STOP_CONFIRM_COUNT      2         // consecutive full readings before stop
@@ -569,7 +569,8 @@ StartResult requestStart(const char* why) {
   if (state == State::RUNNING)                     return StartResult::ALREADY_RUNNING;
   if (state == State::FAULT)                       return StartResult::FAULT;
   if (state == State::RESTING || !restDone())      return StartResult::RESTING;
-  if (!nodeOnline())                               return StartResult::NODE_OFFLINE;
+  bool canPendingStart = cfg.nodeId != 0 && (millis() - lastPacketMs) <= (unsigned long)PENDING_START_MAX_SEC * 1000UL;
+  if (!nodeOnline() && (!canPendingStart || readingFresh())) return StartResult::NODE_OFFLINE;
   if (lastReadingValid && lastLevelPct >= cfg.stopPct) return StartResult::TANK_FULL;
   if (!readingFresh()) {
     // Node is asleep (battery mode): start on its next report, which re-checks the level.
@@ -700,6 +701,7 @@ void tickStateMachine() {
               !fresh ? "no recent tank reading" : "tank is already full");
           resumePending = false;
           prefs.putUChar("filling", 0);
+          prefs.remove("swreset");
         }
       }
       break;
@@ -783,9 +785,15 @@ void writeLoraReg(uint8_t addr, uint8_t val) {
   SPI.endTransaction();
 }
 
+static bool radioReady = false;
+
 bool radioInit() {
   LoRa.setPins(PIN_LORA_SS, PIN_LORA_RST, PIN_LORA_DIO0);
-  if (!LoRa.begin(LORA_FREQ_HZ)) return false;
+  if (!LoRa.begin(LORA_FREQ_HZ)) {
+    lastRadioInitMs = millis();
+    radioReady = false;
+    return false;
+  }
   LoRa.setSyncWord(LORA_SYNC_WORD);
   LoRa.setSpreadingFactor(LORA_SF);
   LoRa.setSignalBandwidth(LORA_BW_HZ);
@@ -793,18 +801,21 @@ bool radioInit() {
   LoRa.setTxPower(LORA_TX_DBM);
   LoRa.enableCrc();
   lastRadioInitMs = millis();
+  radioReady = true;
   return true;
 }
 
 void radioRestart(const char* why) {
   radioRestarts++;
   LOG("[RADIO] Restart #%lu: %s", (unsigned long)radioRestarts, why);
-  while (!radioInit()) {
+  for (int attempt = 0; attempt < 5; attempt++) {
+    if (radioInit()) return;
     if (relayOn) raiseFault(Fault::LINK_LOST);   // never run blind
     LOG("[RADIO] Init failed - retrying");
     esp_task_wdt_reset();
-    delay(500);
+    delay(250);
   }
+  LOG("[RADIO] Hardware unavailable - continuing without LoRa");
 }
 
 // Tells the Tank Node when to report next (0 = node uses its own default)
@@ -897,7 +908,8 @@ void handlePacket(int size) {
   }
   nodeBattLow = lowNow;
 
-  if (rxCount > 0 && seq == lastSeq) {      // duplicate (node missed our ACK)
+  bool rebootedNode = seq == 1 && lastSeq == 1 && (millis() - lastPacketMs) > 15000UL;
+  if (rxCount > 0 && seq == lastSeq && !rebootedNode) {  // duplicate (node missed our ACK)
     dupCount++;
     sendAck(nodeId, seq);
     return;
@@ -922,16 +934,24 @@ void radioService() {
   if (size) handlePacket(size);
 
   unsigned long now = millis();
-  if (now - lastHealthMs >= RADIO_HEALTH_MS) {
+  if (radioReady && now - lastHealthMs >= RADIO_HEALTH_MS) {
     lastHealthMs = now;
     uint8_t sw = readLoraReg(REG_SYNC_WORD);
     if (sw != LORA_SYNC_WORD) radioRestart("radio registers lost (supply dip / noise)");
+  } else if (!radioReady && now - lastRadioInitMs >= 10000UL) {
+    radioInit();
   }
-  if (now - lastPacketMs >= (unsigned long)cfg.nodeOfflineSec * 1000UL &&
-      now - lastRadioInitMs >= (unsigned long)cfg.nodeOfflineSec * 1000UL) {
-    if (everHeardNode) addEvent("Tank Node offline");
-    if (everHeardNode && !nodeOfflineSent) { nodeOfflineSent = true; cloudEventSimple("node_offline"); }
-    radioRestart("Tank Node silent");
+  if (cfg.nodeId != 0 && everHeardNode) {
+    unsigned long silentTimeoutMs = nodeOfflineSent ? 300000UL : (unsigned long)cfg.nodeOfflineSec * 1000UL;
+    if (now - lastPacketMs >= (unsigned long)cfg.nodeOfflineSec * 1000UL &&
+        now - lastRadioInitMs >= silentTimeoutMs) {
+      if (!nodeOfflineSent) {
+        nodeOfflineSent = true;
+        addEvent("Tank Node offline");
+        cloudEventSimple("node_offline");
+      }
+      radioRestart("Tank Node silent");
+    }
   }
 }
 
@@ -1411,6 +1431,7 @@ void handleCommand(String line) {
   else if (cmd == "unpair") {
     if (relayOn) { stopMotor(StopReason::MANUAL); enterState(State::RESTING); }
     cfg.nodeId = 0; saveConfig(); cloudSettingsChanged(); rxCount = 0; everHeardNode = false;
+    lastReadingValid = false; lastLevelPct = 0; lastDistanceCm = NAN; setupDistanceCm = -0.1f;
     LOG("[CLI] Unpaired - type 'pair' to pair a Tank Node");
   }
   else if (cmd == "setup") wizStart();

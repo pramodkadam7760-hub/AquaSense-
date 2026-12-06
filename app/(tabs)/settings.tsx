@@ -37,6 +37,11 @@ import { useTheme } from '@/theme';
 const STEP = 5;
 
 export default function SettingsScreen() {
+  const { deviceId } = useSelectedDevice();
+  return <SettingsScreenInner key={deviceId ?? 'none'} />;
+}
+
+function SettingsScreenInner() {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   const compact = useWindowDimensions().width < 360;

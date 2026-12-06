@@ -214,6 +214,7 @@ static void apiInfo() {
 // The controller scans (it only sees 2.4 GHz networks, the ones it can join). The first call starts
 // a scan and answers {scanning:true}; the app asks again until the list comes back.
 static bool scanPausedHome = false;   // rejoining the saved Wi-Fi is paused for a search
+static uint32_t scanPausedAtMs = 0;
 
 static void apiScan() {
   if (!apiAllowed()) return;
@@ -226,8 +227,17 @@ static void apiScan() {
     if (WiFi.status() != WL_CONNECTED && !wifiDeadline) {
       WiFi.disconnect(false, false);
       scanPausedHome = true;
+      scanPausedAtMs = millis();
     }
-    WiFi.scanNetworks(true, false);
+    if (!WiFi.scanNetworks(true, false)) {
+      if (scanPausedHome && !wifiDeadline && savedNetwork.ssid[0])
+        WiFi.begin(savedNetwork.ssid, wifiPassOrNull(savedNetwork));
+      scanPausedHome = false;
+      doc["scanning"] = false;
+      doc["networks"].to<JsonArray>();
+      apiSend(200, doc);
+      return;
+    }
     n = WiFi.scanComplete();
   }
   if (n < 0) { doc["scanning"] = true; apiSend(200, doc); return; }
@@ -346,15 +356,17 @@ static void activateFromPhone() {
     setupPage("Setup cannot be saved now.");
 }
 
-static void openSetupHotspot() {
+static void openSetupHotspot(uint32_t durationMs = 15 * 60000UL) {
   if (!setupId.length() || !setupKey.length()) return;
   if (!(WiFi.getMode() & WIFI_AP)) WiFi.mode(WIFI_AP_STA);
-  setupAp = WiFi.softAP(String("AquaSense-") + setupId.substring(4), setupKey, 1, false, 1);
+  int apChan = WiFi.status() == WL_CONNECTED ? WiFi.channel() : 1;
+  if (apChan < 1 || apChan > 13) apChan = 1;
+  setupAp = WiFi.softAP(String("AquaSense-") + setupId.substring(4), setupKey, apChan, false, 1);
   if (!setupAp) return;
   char nonce[17];
   snprintf(nonce, sizeof(nonce), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
   setupNonce = nonce;
-  setupDeadline = millis() + 15 * 60000UL;
+  setupDeadline = millis() + durationMs;
   if (!setupRoutesRegistered) {
     setupServer.on("/", HTTP_GET, [] { if (setupRequestAllowed()) setupPage(); });
     setupServer.on("/wifi", HTTP_POST, setupWifi);
@@ -390,7 +402,8 @@ static void startPhoneSetup() {
     setupKey = label.key;
     setupId = label.id;
     WiFi.mode(WIFI_AP_STA);
-    openSetupHotspot();
+    // Short 2-min window on boot when home Wi-Fi is already saved, avoiding prolonged AP+STA interference.
+    openSetupHotspot(cfg.commissioned && savedNetwork.ssid[0] ? 2 * 60000UL : 15 * 60000UL);
   }
   if (!setupAp) WiFi.mode(savedNetwork.ssid[0] ? WIFI_STA : WIFI_OFF);
   if (savedNetwork.ssid[0]) {
@@ -442,6 +455,11 @@ static void wifiCommand(const String& rest) {
 }
 
 static void servicePhoneSetup() {
+  if (scanPausedHome && !wifiDeadline && savedNetwork.ssid[0] &&
+      WiFi.scanComplete() != WIFI_SCAN_RUNNING && (long)(millis() - scanPausedAtMs) >= 15000L) {
+    if (WiFi.status() != WL_CONNECTED) WiFi.begin(savedNetwork.ssid, wifiPassOrNull(savedNetwork));
+    scanPausedHome = false;
+  }
   if (wifiDeadline) {
     if (WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress() &&
         WiFi.SSID() == pendingNetwork.ssid) {

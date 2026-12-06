@@ -3,10 +3,31 @@ import assert from 'node:assert/strict';
 
 import {
   buildHouseholdMessages,
+  buildHouseholdTargets,
   COPY,
   householdRecipientUids,
   notificationFor,
 } from '../worker-utils.mjs';
+
+test('retains uid and tokenKey targets for direct stale token removal', () => {
+  const targets = buildHouseholdTargets({
+    deviceId: 'AQS-591A66',
+    info: { ownerUid: 'owner-1', name: 'Home tank' },
+    members: { 'member-1': { role: 'control' } },
+    usersByUid: {
+      'owner-1': { pushTokens: { tokA: { token: 'ExponentPushToken[aaa]' } } },
+      'member-1': { pushTokens: { tokB: { token: 'ExponentPushToken[bbb]' } } },
+    },
+    offline: true,
+  });
+  assert.deepEqual(
+    targets.map(({ uid, tokenKey, message }) => ({ uid, tokenKey, to: message.to })),
+    [
+      { uid: 'owner-1', tokenKey: 'tokA', to: 'ExponentPushToken[aaa]' },
+      { uid: 'member-1', tokenKey: 'tokB', to: 'ExponentPushToken[bbb]' },
+    ],
+  );
+});
 
 test('collects unique UIDs across owner and shared family members', () => {
   const uids = householdRecipientUids(

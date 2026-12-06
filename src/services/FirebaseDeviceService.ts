@@ -318,6 +318,7 @@ export class FirebaseDeviceService implements DeviceService {
   async updateDeviceInfo(deviceId: string, patch: DeviceInfoPatch): Promise<void> {
     const errs = validateInfoPatch(patch);
     if (errs) throw new ServiceError('validation', errs);
+    if (!(await this.ensureOnline())) throw new ServiceError('network');
     try {
       await update(
         ref(firebase.db, dev(deviceId, 'info')),
@@ -337,7 +338,10 @@ export class FirebaseDeviceService implements DeviceService {
   async removeDevice(deviceId: string): Promise<void> {
     if (!(await this.ensureOnline())) throw new ServiceError('network');
     try {
-      await update(ref(firebase.db), releaseUpdates(this.uid(), deviceId));
+      const membersVal = (await get(ref(firebase.db, dev(deviceId, 'members')))).val();
+      const memberUids =
+        membersVal && typeof membersVal === 'object' ? Object.keys(membersVal as object) : [];
+      await update(ref(firebase.db), releaseUpdates(this.uid(), deviceId, memberUids));
     } catch (e) {
       throw dbError(e);
     }
@@ -609,6 +613,8 @@ export class FirebaseDeviceService implements DeviceService {
       await update(ref(firebase.db), {
         [`devices/${deviceId}/members/${memberUid}`]: null,
         [`devices/${deviceId}/claim/${memberUid}`]: null,
+        [`devices/${deviceId}/shareInvite`]: null,
+        [`users/${memberUid}/devices/${deviceId}`]: null,
       });
     } catch (e) {
       throw dbError(e);
@@ -696,6 +702,7 @@ export class FirebaseDeviceService implements DeviceService {
 
   async setConfig(deviceId: string, patch: Partial<DeviceConfig>): Promise<void> {
     const uid = this.uid();
+    if (!(await this.ensureOnline())) throw new ServiceError('network');
     let current: DeviceConfig;
     try {
       const found = parseConfigForEdit(
@@ -720,6 +727,7 @@ export class FirebaseDeviceService implements DeviceService {
   }
 
   async saveSchedule(deviceId: string, schedule: ScheduleInput, id?: string): Promise<string> {
+    if (!(await this.ensureOnline())) throw new ServiceError('network');
     const listRef = ref(firebase.db, dev(deviceId, 'schedules'));
     let existing: Schedule[];
     try {
@@ -743,6 +751,7 @@ export class FirebaseDeviceService implements DeviceService {
   }
 
   async deleteSchedule(deviceId: string, id: string): Promise<void> {
+    if (!(await this.ensureOnline())) throw new ServiceError('network');
     try {
       await remove(ref(firebase.db, dev(deviceId, `schedules/${id}`)));
     } catch (e) {
@@ -796,9 +805,11 @@ export class FirebaseDeviceService implements DeviceService {
     });
 
     try {
-      void set(cmdRef, { ...extra, cmd, by: uid, at: serverTimestamp(), status: 'pending' }).catch(
-        () => undefined,
-      );
+      try {
+        await set(cmdRef, { ...extra, cmd, by: uid, at: serverTimestamp(), status: 'pending' });
+      } catch {
+        return { status: 'rejected' };
+      }
       const result = await Promise.race([answer, timeout]);
       // Don't leave a command behind that nobody is waiting for any more.
       if (result.status === 'timeout') void remove(cmdRef).catch(() => undefined);

@@ -132,11 +132,18 @@ export function householdRecipientUids(info, members) {
   return [...uids];
 }
 
-export function buildHouseholdMessages({ deviceId, info, members, usersByUid, event = null, offline = false }) {
+export function buildHouseholdTargets({
+  deviceId,
+  info,
+  members,
+  usersByUid,
+  event = null,
+  offline = false,
+}) {
   const tankName = info?.name || deviceId;
   const uids = householdRecipientUids(info, members);
   const seenTokens = new Set();
-  const messages = [];
+  const targets = [];
 
   for (const uid of uids) {
     const user = usersByUid?.[uid] ?? {};
@@ -151,22 +158,30 @@ export function buildHouseholdMessages({ deviceId, info, members, usersByUid, ev
       : notificationFor(event, tankName, copy);
     if (!notification || !prefs[notification.pref]) continue;
 
-    for (const record of Object.values(user.pushTokens ?? {})) {
+    for (const [tokenKey, record] of Object.entries(user.pushTokens ?? {})) {
       const token = record?.token;
       if (typeof token !== 'string' || !token.startsWith('ExponentPushToken[')) continue;
       if (seenTokens.has(token)) continue;
       seenTokens.add(token);
-      messages.push({
-        to: token,
-        sound: 'default',
-        title: notification.title,
-        body: notification.body,
-        priority: 'high',
-        channelId: 'aquasense-alerts',
-        data: { deviceId, route: '/' },
+      targets.push({
+        uid,
+        tokenKey,
+        message: {
+          to: token,
+          sound: 'default',
+          title: notification.title,
+          body: notification.body,
+          priority: 'high',
+          channelId: 'aquasense-alerts',
+          data: { deviceId, route: '/' },
+        },
       });
     }
   }
 
-  return messages;
+  return targets;
+}
+
+export function buildHouseholdMessages(args) {
+  return buildHouseholdTargets(args).map((entry) => entry.message);
 }

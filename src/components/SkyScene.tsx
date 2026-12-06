@@ -2,9 +2,9 @@
 // the blue header), a faint dotted track, and the sun (day) or a crescent moon with twinkling
 // stars (night) moving along it. The caller passes an ArcBox that is already clear of the tank
 // and the stat chips, so the sun and moon never overlap them. Motion stops with Reduce Motion.
-import { useId } from 'react';
+import { memo, useId } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { useAnimatedProps } from 'react-native-reanimated';
+import Animated, { useAnimatedProps, type SharedValue } from 'react-native-reanimated';
 import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 
 import { dayPart } from '@/hooks/useHeaderGradient';
@@ -28,16 +28,29 @@ const STARS: [number, number, boolean][] = [
   [0.47, 0.36, false],
 ];
 
-function Star({ x, y, big, phase, color }: { x: number; y: number; big: boolean; phase: number; color: string }) {
-  const p = useLoop(2600);
+function Star({
+  x,
+  y,
+  big,
+  phase,
+  color,
+  loop,
+}: {
+  x: number;
+  y: number;
+  big: boolean;
+  phase: number;
+  color: string;
+  loop: SharedValue<number>;
+}) {
   const props = useAnimatedProps(() => {
-    const v = (Math.sin((p.value + phase) * 2 * Math.PI) + 1) / 2;
+    const v = (Math.sin((loop.value + phase) * 2 * Math.PI) + 1) / 2;
     return { opacity: 0.35 + v * 0.6 };
   });
   return <AnimatedCircle cx={x} cy={y} r={big ? 1.8 : 1.2} fill={color} animatedProps={props} opacity={0.8} />;
 }
 
-export function SkyScene({
+export const SkyScene = memo(function SkyScene({
   width,
   height,
   arc,
@@ -67,7 +80,8 @@ export function SkyScene({
   const r = sunRadius;
 
   const pulse = useLoop(3200, { reverse: true });
-  const spin = useLoop(14000);
+  const spin = useLoop(14000, { active: part === 'day' && !night });
+  const starLoop = useLoop(2600, { active: night });
   const glowProps = useAnimatedProps(() => ({ r: r * (night ? 2.2 : 2) * (1 + pulse.value * 0.12) }));
   const rayProps = useAnimatedProps(() => {
     const a0 = spin.value * 2 * Math.PI;
@@ -118,6 +132,7 @@ export function SkyScene({
               big={big}
               phase={i * 0.17}
               color={colors.star}
+              loop={starLoop}
             />
           ))}
         <AnimatedCircle cx={x} cy={y} fill={`url(#${uid}glow)`} animatedProps={glowProps} />
@@ -138,4 +153,4 @@ export function SkyScene({
       </Svg>
     </View>
   );
-}
+});

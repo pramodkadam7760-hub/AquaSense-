@@ -2,7 +2,7 @@ import { applicationDefault, initializeApp } from 'firebase-admin/app';
 import { getDatabase } from 'firebase-admin/database';
 import { GoogleAuth } from 'google-auth-library';
 
-import { buildHouseholdMessages, householdRecipientUids } from './worker-utils.mjs';
+import { buildHouseholdTargets, householdRecipientUids } from './worker-utils.mjs';
 
 const databaseURL = process.env.FIREBASE_DATABASE_URL;
 if (!databaseURL) throw new Error('FIREBASE_DATABASE_URL is required');
@@ -24,9 +24,16 @@ const EVENT_ALERTS = process.env.EVENT_ALERTS !== 'false';
 const MAX_EVENT_AGE_MS = 30 * 60 * 1000;
 const OFFLINE_AFTER_MS = 90 * 1000;
 const OFFLINE_CHECK_MS = 20 * 1000;
-const RECEIPT_DELAY_MS = 5000;
+const RECEIPT_DELAY_MS = 15_000;
+const FETCH_TIMEOUT_MS = 10_000;
+const EVENTS_RETENTION_DAYS = 35;
+const EVENTS_PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
+const MAX_SEEN_EVENT_IDS = 10_000;
+
 const seenEventIds = new Set();
+const watchedDevices = new Map();
 let offlineScanRunning = false;
+let lastPrunedAt = 0;
 
 function expoHeaders() {
   const headers = {
@@ -40,74 +47,88 @@ function expoHeaders() {
   return headers;
 }
 
-async function removeStalePushTokens(staleTokens) {
-  if (!staleTokens.size) return;
-  const users = await db.ref('users').once('value');
-  const removals = [];
-  users.forEach((user) => {
-    user.child('pushTokens').forEach((token) => {
-      if (staleTokens.has(token.child('token').val())) removals.push(token.ref.remove());
-    });
-  });
-  await Promise.all(removals);
+async function removeStalePushTargets(targets) {
+  if (!targets.length) return;
+  await Promise.all(
+    targets.map(({ uid, tokenKey }) =>
+      uid && tokenKey
+        ? db.ref(`users/${uid}/pushTokens/${tokenKey}`).remove().catch(() => undefined)
+        : Promise.resolve(),
+    ),
+  );
 }
 
-async function verifyExpoReceipts(ticketToToken) {
-  const ids = Object.keys(ticketToToken);
+async function verifyExpoReceipts(ticketToTarget) {
+  const ids = Object.keys(ticketToTarget);
   if (!ids.length) return;
   const response = await fetch('https://exp.host/--/api/v2/push/getReceipts', {
     method: 'POST',
     headers: expoHeaders(),
     body: JSON.stringify({ ids }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!response.ok) {
     console.error(`Expo receipt check returned HTTP ${response.status}`);
     return;
   }
   const result = await response.json();
-  const staleTokens = new Set();
+  const staleTargets = [];
   for (const [id, receipt] of Object.entries(result.data ?? {})) {
     if (receipt?.status !== 'error') continue;
     const errCode = receipt.details?.error ?? 'unknown';
     console.error('Expo push receipt error', id, errCode, receipt.message ?? '');
-    if (errCode === 'DeviceNotRegistered' && ticketToToken[id]) {
-      staleTokens.add(ticketToToken[id]);
+    if (errCode === 'DeviceNotRegistered' && ticketToTarget[id]) {
+      staleTargets.push(ticketToTarget[id]);
     }
   }
-  await removeStalePushTokens(staleTokens);
+  await removeStalePushTargets(staleTargets);
 }
 
-async function sendExpoMessages(messages) {
-  if (!messages.length) return;
+async function sendExpoTargets(targets) {
+  if (!targets.length) return;
   const response = await fetch('https://exp.host/--/api/v2/push/send', {
     method: 'POST',
     headers: expoHeaders(),
-    body: JSON.stringify(messages),
+    body: JSON.stringify(targets.map((t) => t.message)),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`Expo Push API returned HTTP ${response.status}`);
   const result = await response.json();
-  const staleTokens = new Set();
-  const ticketToToken = {};
+  const staleTargets = [];
+  const ticketToTarget = {};
   for (const [index, ticket] of (result.data ?? []).entries()) {
-    const message = messages[index];
-    if (ticket?.status === 'ok' && ticket.id && message?.to) {
-      ticketToToken[ticket.id] = message.to;
+    const target = targets[index];
+    if (ticket?.status === 'ok' && ticket.id && target) {
+      ticketToTarget[ticket.id] = target;
       continue;
     }
     if (ticket?.status === 'error') {
       const errCode = ticket.details?.error ?? 'unknown';
       console.error('Expo push ticket error', errCode, ticket.message ?? '');
-      if (errCode === 'DeviceNotRegistered' && message?.to) staleTokens.add(message.to);
+      if (errCode === 'DeviceNotRegistered' && target) staleTargets.push(target);
     }
   }
-  await removeStalePushTokens(staleTokens);
-  if (Object.keys(ticketToToken).length > 0) {
+  await removeStalePushTargets(staleTargets);
+  if (Object.keys(ticketToTarget).length > 0) {
     setTimeout(() => {
-      void verifyExpoReceipts(ticketToToken).catch((error) => {
+      void verifyExpoReceipts(ticketToTarget).catch((error) => {
         console.error('Expo receipt check failed', error.message);
       });
     }, RECEIPT_DELAY_MS);
   }
+}
+
+async function loadRecipientData(uid) {
+  const [prefsSnap, localeSnap, tokensSnap] = await Promise.all([
+    db.ref(`users/${uid}/notificationPrefs`).once('value'),
+    db.ref(`users/${uid}/notificationLocale`).once('value'),
+    db.ref(`users/${uid}/pushTokens`).once('value'),
+  ]);
+  return {
+    notificationPrefs: prefsSnap.val() ?? undefined,
+    notificationLocale: localeSnap.val() ?? undefined,
+    pushTokens: tokensSnap.val() ?? undefined,
+  };
 }
 
 async function sendToHousehold(deviceId, event, { offline = false } = {}) {
@@ -120,17 +141,19 @@ async function sendToHousehold(deviceId, event, { offline = false } = {}) {
   const uids = householdRecipientUids(info, members);
   if (!uids.length) return false;
 
-  const userSnapshots = await Promise.all(uids.map((uid) => db.ref(`users/${uid}`).once('value')));
-  const usersByUid = Object.fromEntries(uids.map((uid, index) => [uid, userSnapshots[index].val() ?? {}]));
-  const messages = buildHouseholdMessages({ deviceId, info, members, usersByUid, event, offline });
-  if (!messages.length) return false;
+  const userEntries = await Promise.all(
+    uids.map(async (uid) => [uid, await loadRecipientData(uid)]),
+  );
+  const usersByUid = Object.fromEntries(userEntries);
+  const targets = buildHouseholdTargets({ deviceId, info, members, usersByUid, event, offline });
+  if (!targets.length) return false;
 
-  await sendExpoMessages(messages);
+  await sendExpoTargets(targets);
   console.info(
     'Sent push notification',
     deviceId,
     offline ? 'deviceOffline' : event?.type,
-    `to ${messages.length} phone(s)`,
+    `to ${targets.length} phone(s)`,
   );
   return true;
 }
@@ -141,21 +164,33 @@ async function handleEvent(deviceId, eventId, event) {
   const key = `${deviceId}/${eventId}`;
   if (seenEventIds.has(key)) return;
   seenEventIds.add(key);
-  if (seenEventIds.size > 20_000) seenEventIds.clear();
+  while (seenEventIds.size > MAX_SEEN_EVENT_IDS) {
+    seenEventIds.delete(seenEventIds.values().next().value);
+  }
 
   await sendToHousehold(deviceId, event);
 }
 
-function watchDevice(deviceId) {
-  if (!deviceId) return;
-  db.ref(`devices/${deviceId}/events`).on('child_added', (snapshot) => {
-    void handleEvent(deviceId, snapshot.key, snapshot.val()).catch((error) => {
-      console.error('Event notification failed', deviceId, error.message);
-    });
-  });
+function syncWatchedDevices(deviceIds) {
+  if (!EVENT_ALERTS) return;
+  const active = new Set(deviceIds.filter((id) => /^[A-Za-z0-9_-]{1,64}$/.test(id)));
+  for (const deviceId of active) {
+    if (watchedDevices.has(deviceId)) continue;
+    const eventsQuery = db.ref(`devices/${deviceId}/events`).orderByChild('at').startAt(STARTED_AT);
+    const listener = (snapshot) => {
+      void handleEvent(deviceId, snapshot.key, snapshot.val()).catch((error) => {
+        console.error('Event notification failed', deviceId, error.message);
+      });
+    };
+    eventsQuery.on('child_added', listener);
+    watchedDevices.set(deviceId, { ref: eventsQuery, listener });
+  }
+  for (const [deviceId, entry] of watchedDevices.entries()) {
+    if (active.has(deviceId)) continue;
+    entry.ref.off('child_added', entry.listener);
+    watchedDevices.delete(deviceId);
+  }
 }
-
-if (EVENT_ALERTS) db.ref('devices').on('child_added', (snapshot) => watchDevice(snapshot.key));
 
 async function listDeviceIds() {
   const client = await googleAuth.getClient();
@@ -163,30 +198,64 @@ async function listDeviceIds() {
   if (!accessToken.token) throw new Error('Could not get a Firebase admin access token');
   const response = await fetch(`${databaseURL.replace(/\/+$/, '')}/devices.json?shallow=true`, {
     headers: { authorization: `Bearer ${accessToken.token}` },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`Could not list controller IDs (HTTP ${response.status})`);
   const value = await response.json();
   return value && typeof value === 'object' ? Object.keys(value) : [];
 }
 
+async function pruneOldEvents(deviceIds) {
+  const now = Date.now();
+  if (now - lastPrunedAt < EVENTS_PRUNE_EVERY_MS) return;
+  lastPrunedAt = now;
+  const cutoff = now - EVENTS_RETENTION_DAYS * 86400_000;
+  for (const deviceId of deviceIds) {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(deviceId)) continue;
+    const oldSnap = await db
+      .ref(`devices/${deviceId}/events`)
+      .orderByChild('at')
+      .endAt(cutoff)
+      .limitToFirst(500)
+      .once('value');
+    const val = oldSnap.val();
+    if (!val || typeof val !== 'object') continue;
+    const removals = {};
+    for (const key of Object.keys(val)) removals[key] = null;
+    if (Object.keys(removals).length > 0) {
+      await db.ref(`devices/${deviceId}/events`).update(removals);
+    }
+  }
+}
+
 async function checkOfflineDevices() {
   if (offlineScanRunning) return;
   offlineScanRunning = true;
   try {
-    const deviceIds = await listDeviceIds();
-    const now = Date.now();
-    for (const deviceId of deviceIds) {
-      if (!/^[A-Za-z0-9_-]{1,64}$/.test(deviceId)) continue;
-      const updatedAt = (await db.ref(`devices/${deviceId}/state/updatedAt`).once('value')).val();
-      const marker = db.ref(`notificationState/deviceOffline/${deviceId}`);
-      if (!Number.isFinite(updatedAt) || now - updatedAt <= OFFLINE_AFTER_MS) {
-        await marker.remove();
-        continue;
-      }
-      if ((await marker.once('value')).exists()) continue;
-      const sent = await sendToHousehold(deviceId, null, { offline: true });
-      if (sent) await marker.set(true);
+    const [deviceIds, markersSnap] = await Promise.all([
+      listDeviceIds(),
+      db.ref('notificationState/deviceOffline').once('value'),
+    ]);
+    syncWatchedDevices(deviceIds);
+    const markedOffline = new Set(Object.keys(markersSnap.val() ?? {}));
+    const validIds = deviceIds.filter((id) => /^[A-Za-z0-9_-]{1,64}$/.test(id));
+    for (let start = 0; start < validIds.length; start += 25) {
+      await Promise.all(
+        validIds.slice(start, start + 25).map(async (deviceId) => {
+          const updatedAt = (await db.ref(`devices/${deviceId}/state/updatedAt`).once('value')).val();
+          const hasMarker = markedOffline.has(deviceId);
+          if (!Number.isFinite(updatedAt) || Date.now() - updatedAt <= OFFLINE_AFTER_MS) {
+            if (hasMarker) await db.ref(`notificationState/deviceOffline/${deviceId}`).remove();
+            return;
+          }
+          if (hasMarker) return;
+          await sendToHousehold(deviceId, null, { offline: true });
+          // Mark this offline period even when muted/tokenless so we don't rescan every 20 s.
+          await db.ref(`notificationState/deviceOffline/${deviceId}`).set(true);
+        }),
+      );
     }
+    await pruneOldEvents(validIds);
   } finally {
     offlineScanRunning = false;
   }

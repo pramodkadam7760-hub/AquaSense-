@@ -578,7 +578,10 @@
         renderIssues();
         if (selectedDeviceId && !$('logs-panel').hidden) {
           const current = devices.find((device) => device.id === selectedDeviceId);
-          if (current) updateLiveReading(current);
+          if (current) {
+            const { fw: _unusedFw, distanceCm: _unusedDist, ...rest } = current;
+            updateLiveReading(rest);
+          }
         }
         if (latestVersion) {
           $('release').hidden = false;
@@ -603,7 +606,7 @@
         clearInterval(refreshTimer);
         statusAbortController?.abort();
         statusAbortController = null;
-        stopLiveStream();
+        closeLogs();
         devices = [];
         users = [];
         try { sessionStorage.removeItem(SESSION_KEY); } catch {}
@@ -690,7 +693,10 @@
             signal: controller.signal,
           });
           if (!response.ok || !response.body) {
-            if (response.status === 401) throw new Error('Your session expired. Please sign in again.');
+            if (response.status === 401) {
+              clearSession('Your session expired. Please sign in again.', true);
+              return;
+            }
             throw new Error('Live status connection unavailable.');
           }
           const reader = response.body.getReader();
@@ -705,7 +711,12 @@
             for (const block of blocks) {
               const dataLine = block.split(/\r?\n/).find((line) => line.startsWith('data:'));
               if (!dataLine) continue;
-              const status = JSON.parse(dataLine.slice(5).trim());
+              let status;
+              try {
+                status = JSON.parse(dataLine.slice(5).trim());
+              } catch {
+                continue;
+              }
               const device = devices.find((item) => item.id === status.deviceId);
               if (!device) continue;
               if (status.removed) {
@@ -748,6 +759,14 @@
                     at: status.updatedAt,
                   });
                 }
+                if (status.otaFailed) {
+                  device.issues.push({
+                    type: 'ota_failed',
+                    title: 'Firmware update failed',
+                    detail: 'The latest firmware update failed.',
+                    at: status.updatedAt || null,
+                  });
+                }
                 if (status.fault) {
                   device.issues.push({
                     type: status.fault,
@@ -767,7 +786,7 @@
             }, 5_000);
           }
         } catch (error) {
-          if (error.name !== 'AbortError' && idToken) {
+          if (error.name !== 'AbortError' && idToken && statusAbortController === controller) {
             setNotice(`${error.message || 'Live status disconnected.'} Retrying…`, true);
             setTimeout(() => {
               if (idToken && statusAbortController === controller) void watchFleetStatus();
@@ -917,13 +936,25 @@
             for (const block of blocks) {
               const dataLine = block.split(/\r?\n/).find((line) => line.startsWith('data:'));
               if (dataLine && selectedDeviceId === deviceId) {
-                updateLiveReading(JSON.parse(dataLine.slice(5).trim()));
+                try {
+                  updateLiveReading(JSON.parse(dataLine.slice(5).trim()));
+                } catch {
+                  // ignore malformed frame
+                }
               }
             }
           }
+          if (!controller.signal.aborted && selectedDeviceId === deviceId) {
+            setTimeout(() => {
+              if (!controller.signal.aborted && selectedDeviceId === deviceId) void watchLive(deviceId);
+            }, 5_000);
+          }
         } catch (error) {
           if (error.name !== 'AbortError' && selectedDeviceId === deviceId) {
-            $('live-meta').textContent = 'Live sensor feed disconnected; showing last reported level.';
+            $('live-meta').textContent = 'Live sensor feed disconnected; reconnecting…';
+            setTimeout(() => {
+              if (!controller.signal.aborted && selectedDeviceId === deviceId) void watchLive(deviceId);
+            }, 5_000);
           }
         }
       }
@@ -947,7 +978,7 @@
               at: when ? new Date(when).toLocaleString() : 'Time not recorded',
               kind,
               detail: readableDetails(record, 'events'),
-              sortKey: when || id,
+              sortKey: when,
             };
           }).sort((a, b) => b.sortKey - a.sortKey);
         }
@@ -1066,6 +1097,7 @@
           $('logs-subtitle').textContent = `${deviceId}${ownerLine} · stored logs and installer-only hardware controls`;
           renderLogs();
         } catch (error) {
+          if (selectedDeviceId !== deviceId) return;
           $('logs-content').innerHTML = `<div class="logs-empty">${escapeHtml(error.message)}</div>`;
         }
       }
@@ -1103,18 +1135,21 @@
         const typed = window.prompt(`Permanently delete ${label} for ${selectedDeviceId}?\n\nType the controller ID to confirm:`);
         if (typed !== selectedDeviceId) return;
         if (!window.confirm(`Delete stored ${label} for ${selectedDeviceId}? This cannot be undone. The controller will continue recording new logs.`)) return;
+        const targetDeviceId = selectedDeviceId;
         try {
-          const response = await apiFetch(`/api/devices/${encodeURIComponent(selectedDeviceId)}/logs/${type}`, {
+          const response = await apiFetch(`/api/devices/${encodeURIComponent(targetDeviceId)}/logs/${type}`, {
             method: 'DELETE',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ confirm: typed }),
           });
           const data = await response.json();
           if (!response.ok) throw new Error(data.error || 'Could not delete these logs.');
+          if (selectedDeviceId !== targetDeviceId || !selectedLogs) return;
           selectedLogs[type] = {};
           renderLogs();
-          setNotice(`Deleted ${label} for ${selectedDeviceId}.`);
+          setNotice(`Deleted ${label} for ${targetDeviceId}.`);
         } catch (error) {
+          if (selectedDeviceId !== targetDeviceId) return;
           $('logs-content').innerHTML = `<div class="logs-empty">${escapeHtml(error.message)}</div>`;
         }
       }

@@ -31,7 +31,12 @@ import {
 } from './AuthService';
 import type { Unsubscribe } from './DeviceService';
 import { firebase } from './firebase';
-import { authErrorCode, parseDeviceIds, releaseUpdates } from './firebaseMapping';
+import {
+  authErrorCode,
+  leaveSharedUpdates,
+  parseDeviceIds,
+  releaseUpdates,
+} from './firebaseMapping';
 
 /** Firebase only deletes accounts signed in within the last few minutes. */
 const RECENT_LOGIN_MS = 4 * 60_000;
@@ -181,7 +186,12 @@ export class FirebaseAuthService implements AuthService {
     const { unregisterPushNotifications } = await import('./pushNotifications');
     await unregisterPushNotifications().catch(() => undefined);
     // Also forget the Google account, so the picker shows again next time.
-    if (this.googleReady) await GoogleSignin.signOut().catch(() => null);
+    try {
+      this.configureGoogle();
+      await GoogleSignin.signOut().catch(() => null);
+    } catch {
+      // ignore if Google sign-in isn't configured in this build
+    }
     await signOut(firebase.auth);
   }
 
@@ -214,9 +224,19 @@ export class FirebaseAuthService implements AuthService {
     try {
       const ids = parseDeviceIds((await get(ref(firebase.db, `users/${user.uid}/devices`))).val());
       if (ids.length > 0) {
-        const release: Record<string, unknown> = {};
-        for (const id of ids) Object.assign(release, releaseUpdates(user.uid, id));
-        await update(ref(firebase.db), release);
+        const updates: Record<string, unknown> = {};
+        for (const id of ids) {
+          const ownerUid = (await get(ref(firebase.db, `devices/${id}/info/ownerUid`))).val();
+          if (ownerUid === user.uid) {
+            const membersVal = (await get(ref(firebase.db, `devices/${id}/members`))).val();
+            const memberUids =
+              membersVal && typeof membersVal === 'object' ? Object.keys(membersVal as object) : [];
+            Object.assign(updates, releaseUpdates(user.uid, id, memberUids));
+          } else {
+            Object.assign(updates, leaveSharedUpdates(user.uid, id));
+          }
+        }
+        await update(ref(firebase.db), updates);
       }
       await remove(ref(firebase.db, `users/${user.uid}`));
       await deleteUser(user);
