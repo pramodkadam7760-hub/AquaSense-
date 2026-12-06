@@ -2,7 +2,7 @@
 // flat tank and stat bubbles (Pulse), the pump button, Live conditions and Auto refill.
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router } from 'expo-router';
+import { router, usePathname } from 'expo-router';
 import { BottomTabBarHeightContext } from 'expo-router/js-tabs';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -122,14 +122,15 @@ export default function HomeScreen() {
   const motorOn = !!state?.motorOn && !offline;
 
   const pendingJoin = useAppStore((s) => s.pendingJoin);
+  const pathname = usePathname();
   // L4: a user with no devices goes straight to Add device (once per session).
   const redirected = useRef(false);
   useEffect(() => {
-    if (!loading && devices.length === 0 && !redirected.current && !pendingJoin) {
+    if (!loading && devices.length === 0 && !redirected.current && !pendingJoin && pathname === '/') {
       redirected.current = true;
       router.push('/add-device');
     }
-  }, [loading, devices.length, pendingJoin]);
+  }, [loading, devices.length, pendingJoin, pathname]);
 
   if (loading) {
     return (

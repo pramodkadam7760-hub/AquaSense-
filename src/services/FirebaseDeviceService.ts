@@ -85,7 +85,7 @@ function dbError(e: unknown): ServiceError {
   if (e instanceof ServiceError) return e;
   const code = String((e as { code?: unknown } | null)?.code ?? '');
   if (/network|disconnected|unavailable/i.test(code)) return new ServiceError('network');
-  if (/permission/i.test(code)) return new ServiceError('not_found');
+  if (/permission/i.test(code)) return new ServiceError('permission');
   return new ServiceError('unknown');
 }
 

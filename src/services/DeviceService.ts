@@ -81,6 +81,7 @@ export type ServiceErrorCode =
   | 'invalid_code'
   | 'invalid_device_id'
   | 'not_found'
+  | 'permission'
   | 'validation'
   /** The controller has not shared its settings yet (it is not set up or has never connected). */
   | 'not_ready'

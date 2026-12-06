@@ -66,6 +66,7 @@ static void otaBoot() {
       otaError = "rolled_back";
       otaStatus = "failed";
       LOG("[OTA] Update to %s did not work - back on %s", to.c_str(), FW_VERSION);
+      cloudQueueEvent({ "firmware_rollback", millis(), lastLevelPct, nullptr, nullptr, 0, nullptr, 0, otaTarget });
       prefs.remove("otaTo");
     }
   }

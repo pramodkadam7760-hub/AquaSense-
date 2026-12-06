@@ -18,6 +18,7 @@ import {
 } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef } from 'react';
+import { AppState } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { AnimatedSplash } from '@/components/AnimatedSplash';
@@ -26,6 +27,11 @@ import { useAuth } from '@/hooks/useAuth';
 import { useNotificationLifecycle } from '@/hooks/useNotificationLifecycle';
 import i18n, { deviceLanguage } from '@/i18n';
 import { parseJoinInviteInput } from '@/lib/joinLink';
+import {
+  checkAndApplyAppUpdate,
+  subscribeAppReleaseSignals,
+  syncAppVersion,
+} from '@/services/appUpdates';
 import { saveNotificationLocale } from '@/services/pushNotifications';
 import { useAppStore } from '@/store/appStore';
 import { useTheme } from '@/theme';
@@ -41,6 +47,7 @@ export default function RootLayout() {
   const pathname = usePathname();
   const uid = user?.uid;
   const authStatusRef = useRef({ ready: false, signedIn: false });
+  const pushedJoinRef = useRef<string | null>(null);
   const theme = useTheme();
   // Outfit is loaded at runtime so it also works in Expo Go and on web. If loading fails we
   // carry on with the system font rather than blocking the app.
@@ -89,12 +96,32 @@ export default function RootLayout() {
   }, [setPendingJoin]);
 
   useEffect(() => {
-    if (!ready || !hydrated || !fontsReady || !user || !pendingJoin) return;
-    const target = pendingJoin;
-    setPendingJoin(null);
-    if (pathname !== '/join') {
-      router.replace({ pathname: '/join', params: { id: target.deviceId, code: target.code } });
+    if (!ready || !hydrated || !uid) return;
+    void syncAppVersion(uid).catch(() => undefined);
+    void checkAndApplyAppUpdate(false).catch(() => undefined);
+    const stopReleaseWatch = subscribeAppReleaseSignals();
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') void checkAndApplyAppUpdate(false).catch(() => undefined);
+    });
+    return () => {
+      stopReleaseWatch();
+      appStateSub.remove();
+    };
+  }, [ready, hydrated, uid]);
+
+  useEffect(() => {
+    if (!ready || !hydrated || !fontsReady || !user || !pendingJoin) {
+      if (!pendingJoin) pushedJoinRef.current = null;
+      return;
     }
+    if (pathname === '/join') {
+      setPendingJoin(null);
+      return;
+    }
+    const key = `${pendingJoin.deviceId}:${pendingJoin.code}`;
+    if (pushedJoinRef.current === key) return;
+    pushedJoinRef.current = key;
+    router.replace({ pathname: '/join', params: { id: pendingJoin.deviceId, code: pendingJoin.code } });
   }, [ready, hydrated, fontsReady, user, pendingJoin, setPendingJoin, pathname]);
 
   if (!ready || !hydrated || !fontsReady) return null;

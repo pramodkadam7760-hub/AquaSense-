@@ -167,6 +167,7 @@ export type EventType =
   | 'node_online'
   | 'device_boot'
   | 'firmware_updated'
+  | 'firmware_rollback'
   // fw 1.8.0+ (insights): two nights in a row with a drop while the pump was off / slower fills
   | 'leak_suspected'
   | 'pump_slow';
@@ -182,7 +183,7 @@ export interface DeviceEvent {
   scheduleId?: string; // schedule_skipped / motor_on by schedule
   skipReason?: RejectReason; // schedule_skipped
   battMv?: number; // node_battery_low
-  fw?: string; // firmware_updated (new version)
+  fw?: string; // firmware_updated (new version) / firmware_rollback (version that failed)
   dropPct?: number; // leak_suspected: % lost overnight
   slowerPct?: number; // pump_slow: % slower than the pump's normal speed
 }

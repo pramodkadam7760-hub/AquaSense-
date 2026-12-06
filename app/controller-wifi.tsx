@@ -57,6 +57,7 @@ export default function ControllerWifiScreen() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [doneAt, setDoneAt] = useState(0);
+  const [baselineAt, setBaselineAt] = useState<number | null>(null);
   const joined = useRef(false);
   const mounted = useRef(true);
 
@@ -76,8 +77,10 @@ export default function ControllerWifiScreen() {
   );
 
   // After the controller has the home Wi-Fi: wait for its first report through the internet
-  const { state } = useDeviceState(phase === 'done' ? deviceId : null);
-  const online = phase === 'done' && state != null && state.updatedAt >= doneAt;
+  const { state } = useDeviceState(deviceId);
+  const freshByClock = state != null && state.updatedAt >= doneAt - 90_000;
+  const freshByBaseline = state != null && baselineAt !== null && state.updatedAt > baselineAt;
+  const online = phase === 'done' && (freshByClock || freshByBaseline);
 
   const fail = (e: unknown) => {
     const code = e instanceof ControllerWifiFailure ? e.code : 'no_answer';
@@ -147,6 +150,7 @@ export default function ControllerWifiScreen() {
       setError(t('ctrlWifi.passwordShort'));
       return;
     }
+    setBaselineAt(state?.updatedAt ?? 0);
     setError(null);
     setPhase('testing');
     try {

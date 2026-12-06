@@ -225,6 +225,7 @@ static const char* commissionTank(float emptyCm, float fullCm, float minutes, in
                                   int stopPct, bool autoRefill, const char* from);
 bool applySetting(const String& key, float val);
 void pairWith(uint32_t nodeId, const char* how);
+void resetSensorRuntime();
 void saveConfig();
 
 // ---------------------------------------------------------------------------
@@ -372,12 +373,7 @@ static void runCloudCommand(const CloudCommand& c, CloudAnswer& a) {
       if (relayOn) { a.reason = "already_running"; break; }
       cfg.nodeId = 0;
       saveConfig();
-      rxCount = 0;
-      everHeardNode = false;
-      lastReadingValid = false;
-      lastLevelPct = 0;
-      lastDistanceCm = NAN;
-      setupDistanceCm = -0.1f;
+      resetSensorRuntime();
       cloudSettingsChanged();
       a.done = true;
       LOG("[CLOUD] Admin: unpaired Tank Node");

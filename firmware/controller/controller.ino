@@ -100,7 +100,7 @@
 // ============================================================================
 //  FIXED PRODUCT CONSTANTS
 // ============================================================================
-#define FW_VERSION              "1.9.5"
+#define FW_VERSION              "1.9.6"
 #define SENSOR_BLIND_ZONE_CM    20.0f     // AJ-SR04M cannot see closer than this
 #define START_CONFIRM_COUNT     2         // consecutive low readings before start
 #define STOP_CONFIRM_COUNT      2         // consecutive full readings before stop
@@ -468,6 +468,28 @@ bool pairingOpen() {
 // ============================================================================
 //  STATE MACHINE
 // ============================================================================
+void resetSensorRuntime() {
+  rxCount = 0;
+  lostCount = 0;
+  dupCount = 0;
+  lastSeq = 0;
+  everHeardNode = false;
+  nodeOfflineSent = false;
+  nodeBattLow = false;
+  lastBattMv = 0;
+  lastRssi = 0;
+  lastSnr = 0;
+  lastPacketMs = 0;
+  lastReadingValid = false;
+  lastLevelPct = NAN;
+  lastDistanceCm = NAN;
+  setupDistanceCm = NAN;
+  setupReadingMs = 0;
+  lowCount = fullCount = badCount = goodCount = 0;
+  cancelPendingStart("unpaired");
+  cloudPushSnapshot();
+}
+
 void cancelPendingStart(const char* why) {
   if (!pendingStart) return;
   pendingStart = false;
@@ -950,7 +972,7 @@ void radioService() {
         addEvent("Tank Node offline");
         cloudEventSimple("node_offline");
       }
-      radioRestart("Tank Node silent");
+      if (radioReady && !relayOn) radioRestart("Tank Node silent");
     }
   }
 }
@@ -1430,8 +1452,8 @@ void handleCommand(String line) {
   }
   else if (cmd == "unpair") {
     if (relayOn) { stopMotor(StopReason::MANUAL); enterState(State::RESTING); }
-    cfg.nodeId = 0; saveConfig(); cloudSettingsChanged(); rxCount = 0; everHeardNode = false;
-    lastReadingValid = false; lastLevelPct = 0; lastDistanceCm = NAN; setupDistanceCm = -0.1f;
+    cfg.nodeId = 0; saveConfig(); cloudSettingsChanged();
+    resetSensorRuntime();
     LOG("[CLI] Unpaired - type 'pair' to pair a Tank Node");
   }
   else if (cmd == "setup") wizStart();

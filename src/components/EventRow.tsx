@@ -44,6 +44,8 @@ export function eventText(t: TFunction, e: DeviceEvent): string {
       });
     case 'firmware_updated':
       return t('history.event.firmware_updated', { time, fw: e.fw ?? '' });
+    case 'firmware_rollback':
+      return t('history.event.firmware_rollback', { time, fw: e.fw ?? '' });
     case 'leak_suspected':
       return t('history.event.leak_suspected', { time, n: e.dropPct ?? 0 });
     case 'pump_slow':
@@ -92,6 +94,8 @@ function eventIcon(e: DeviceEvent, c: Palette): { icon: IconName; bg: string } {
       return { icon: 'power', bg: c.primary };
     case 'firmware_updated':
       return { icon: 'update', bg: c.primary };
+    case 'firmware_rollback':
+      return { icon: 'backup-restore', bg: c.danger };
     case 'leak_suspected':
       return { icon: 'water-alert', bg: c.danger };
     case 'pump_slow':

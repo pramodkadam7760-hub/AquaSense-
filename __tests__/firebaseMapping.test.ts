@@ -219,6 +219,10 @@ describe('controller firmware updates', () => {
     const [e] = parseEvents({ a: { type: 'firmware_updated', at: 2, fw: '1.5.1' } });
     expect(e).toMatchObject({ type: 'firmware_updated', fw: '1.5.1' });
   });
+  it('parses firmware_rollback events with the failed target version', () => {
+    const [e] = parseEvents({ a: { type: 'firmware_rollback', at: 3, fw: '1.9.6' } });
+    expect(e).toMatchObject({ type: 'firmware_rollback', fw: '1.9.6' });
+  });
 });
 
 describe('parseLevelLog', () => {

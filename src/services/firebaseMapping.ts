@@ -76,6 +76,7 @@ const EVENT_TYPES = [
   'node_online',
   'device_boot',
   'firmware_updated',
+  'firmware_rollback',
   'leak_suspected',
   'pump_slow',
 ] as const satisfies readonly EventType[];

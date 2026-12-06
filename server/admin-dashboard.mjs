@@ -7,6 +7,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { getDatabase } from 'firebase-admin/database';
 import { GoogleAuth } from 'google-auth-library';
 import {
+  buildAppUpdatePushTargets,
   compareVersions,
   renderJoinPageHtml,
   summarizeAuthUsers,
@@ -289,6 +290,46 @@ async function listHumanAuthUsers() {
 
 function validDeviceId(id) {
   return /^[A-Za-z0-9_-]{1,64}$/.test(id);
+}
+
+function expoHeaders() {
+  const headers = {
+    Accept: 'application/json',
+    'Accept-Encoding': 'gzip, deflate',
+    'Content-Type': 'application/json',
+  };
+  if (process.env.EXPO_ACCESS_TOKEN) {
+    headers.Authorization = `Bearer ${process.env.EXPO_ACCESS_TOKEN}`;
+  }
+  return headers;
+}
+
+async function sendAppUpdatePushes(targets) {
+  let notifiedPhones = 0;
+  const staleDeletes = [];
+  for (let i = 0; i < targets.length; i += 100) {
+    const chunk = targets.slice(i, i + 100);
+    const response = await fetch('https://exp.host/--/api/v2/push/send', {
+      method: 'POST',
+      headers: expoHeaders(),
+      body: JSON.stringify(chunk.map((item) => item.message)),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new Error(`Expo Push API returned HTTP ${response.status}`);
+    const result = await response.json();
+    for (const [index, ticket] of (result.data ?? []).entries()) {
+      const target = chunk[index];
+      if (ticket?.status === 'ok') {
+        notifiedPhones += 1;
+      } else if (ticket?.details?.error === 'DeviceNotRegistered' && target?.uid && target?.tokenKey) {
+        staleDeletes.push(
+          db.ref(`users/${target.uid}/pushTokens/${target.tokenKey}`).remove().catch(() => undefined),
+        );
+      }
+    }
+  }
+  if (staleDeletes.length) await Promise.all(staleDeletes);
+  return notifiedPhones;
 }
 
 function validControllerId(id) {
@@ -665,14 +706,46 @@ const server = createServer(async (req, res) => {
       });
       return;
     }
+    if (req.method === 'POST' && url.pathname === '/api/app-update') {
+      const adminUser = await requireAdmin(req, res);
+      if (!adminUser) return;
+      const body = await readJson(req);
+      const note = typeof body.note === 'string' ? body.note.trim().slice(0, 140) : '';
+      const notify = body.notify !== false;
+      const requestedAt = Date.now();
+      const appRelease = {
+        requestedAt,
+        requestedBy: adminUser.email || adminUser.uid,
+        ...(note ? { note } : {}),
+      };
+      await db.ref('appRelease').set(appRelease);
+
+      let notifiedPhones = 0;
+      let totalPhones = 0;
+      let pushError = null;
+      if (notify) {
+        try {
+          const usersSnap = await db.ref('users').get();
+          const targets = buildAppUpdatePushTargets(usersSnap.val() ?? {}, { note, requestedAt });
+          totalPhones = targets.length;
+          if (targets.length) notifiedPhones = await sendAppUpdatePushes(targets);
+        } catch (error) {
+          pushError = error?.message || 'Push notification request failed.';
+        }
+      }
+      json(res, 200, { ok: true, appRelease, notifiedPhones, totalPhones, pushError });
+      return;
+    }
     if (req.method === 'GET' && url.pathname === '/api/devices') {
       if (!(await requireAdmin(req, res))) return;
-      const [rawDevices, rawUsers, release] = await Promise.all([
+      const [rawDevices, rawUsers, usersSnap, release, appReleaseSnap] = await Promise.all([
         loadDevices(),
         listHumanAuthUsers(),
+        db.ref('users').get(),
         db.ref('firmware/controller').get(),
+        db.ref('appRelease').get(),
       ]);
-      const users = summarizeAuthUsers(rawUsers, rawDevices);
+      const users = summarizeAuthUsers(rawUsers, rawDevices, usersSnap.val() ?? {});
       const userByUid = new Map(users.map((user) => [user.uid, user]));
       const devices = rawDevices.map(({ ownerUid, ...device }) => {
         const owner = ownerUid ? userByUid.get(ownerUid) : null;
@@ -689,7 +762,13 @@ const server = createServer(async (req, res) => {
             : null,
         };
       });
-      json(res, 200, { devices, users, release: release.val() ?? null, serverTime: Date.now() });
+      json(res, 200, {
+        devices,
+        users,
+        release: release.val() ?? null,
+        appRelease: appReleaseSnap.val() ?? null,
+        serverTime: Date.now(),
+      });
       return;
     }
     if (isRead && url.pathname === '/download/aquasense-dev.apk') {

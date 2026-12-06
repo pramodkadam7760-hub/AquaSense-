@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  buildAppUpdatePushTargets,
   compareVersions,
   renderJoinPageHtml,
   summarizeAuthUsers,
@@ -143,4 +144,58 @@ test('renders valid and invalid family invite /join landing pages safely', () =>
   assert.equal(xss.valid, false);
   assert.match(xss.html, /Invalid invite link/);
   assert.doesNotMatch(xss.html, /<script><\/script>/);
+});
+
+test('includes user appVersion metadata and builds deduplicated app-update push targets', () => {
+  const users = summarizeAuthUsers(
+    [
+      {
+        uid: 'u1',
+        displayName: 'Asha',
+        providerData: [{ providerId: 'password' }],
+        metadata: { creationTime: '2026-12-01T00:00:00Z', lastSignInTime: '2026-12-06T00:00:00Z' },
+      },
+    ],
+    [],
+    {
+      u1: {
+        appVersion: {
+          version: '0.1.0',
+          updateId: '12345678-abcd',
+          channel: 'test',
+          platform: 'android',
+          updatedAt: 5000,
+        },
+        pushTokens: {
+          k1: { token: 'ExponentPushToken[token-a]', platform: 'android' },
+          k2: { token: 'bad-token', platform: 'android' },
+        },
+      },
+    },
+  );
+  assert.equal(users[0].appVersion.version, '0.1.0');
+  assert.equal(users[0].appVersion.channel, 'test');
+  assert.equal(users[0].pushPhoneCount, 1);
+
+  const targets = buildAppUpdatePushTargets(
+    {
+      u1: {
+        notificationLocale: 'hi',
+        pushTokens: {
+          k1: { token: 'ExponentPushToken[token-a]' },
+          k2: { token: 'ExponentPushToken[token-a]' },
+        },
+      },
+      u2: {
+        notificationLocale: 'en',
+        pushTokens: {
+          k3: { token: 'ExponentPushToken[token-b]' },
+        },
+      },
+    },
+    { note: 'Reliability update ready', requestedAt: 999 },
+  );
+  assert.equal(targets.length, 2);
+  assert.equal(targets[0].message.body, 'Reliability update ready');
+  assert.deepEqual(targets[0].message.data, { appUpdate: true, requestedAt: 999, route: '/' });
 });

@@ -2,6 +2,7 @@ import type { Notification } from 'expo-notifications';
 import { router } from 'expo-router';
 import { useEffect, useRef } from 'react';
 
+import { checkAndApplyAppUpdate } from '@/services/appUpdates';
 import {
   ensurePushNotificationsPrompted,
   getNotifications,
@@ -43,11 +44,17 @@ export function useNotificationLifecycle(ready: boolean, user: AuthUser | null):
       const id = notification.request.identifier;
       if (lastHandled.current === id) return;
       lastHandled.current = id;
-      const data = notification.request.content.data as { deviceId?: unknown };
+      const data = notification.request.content.data as {
+        deviceId?: unknown;
+        appUpdate?: unknown;
+      };
       if (typeof data.deviceId === 'string') {
         useAppStore.getState().setSelectedDevice(data.deviceId);
       }
       router.replace('/');
+      if (data.appUpdate === true) {
+        void checkAndApplyAppUpdate(true).catch(() => undefined);
+      }
       void notifications.clearLastNotificationResponseAsync().catch(() => undefined);
     };
 

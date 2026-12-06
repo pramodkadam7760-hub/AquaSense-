@@ -285,6 +285,20 @@
           <p class="footnote">Online/offline updates live when controller status changes. Offline means no status update for 60 seconds; other fleet details refresh every 30 seconds.</p>
         </div>
         <div id="users-view" hidden>
+          <section class="settings-card" style="margin-bottom:18px" aria-labelledby="app-update-title">
+            <div class="section-heading" style="margin-bottom:6px">
+              <div>
+                <h2 id="app-update-title" style="margin:0;font-size:16px">Mobile app updates (OTA)</h2>
+                <p id="app-release-status" style="margin:2px 0 0;color:var(--muted);font-size:12px">Publish an update via EAS first, then nudge every user and family member phone to reload immediately.</p>
+              </div>
+            </div>
+            <div class="pair-row" style="border-top:0;padding-top:4px;margin-top:4px">
+              <input id="app-update-note" class="search" style="flex:1;min-width:220px;max-width:440px" type="text" maxlength="140" placeholder="Optional update note for notification (e.g. Faster Wi-Fi setup)" aria-label="App update note" />
+              <label class="settings-check" style="padding-top:0"><input id="app-update-notify" type="checkbox" checked /> Notify all phones</label>
+              <button id="push-app-update-btn" class="button" type="button">Push update to all user apps</button>
+            </div>
+            <div id="app-update-notice" class="settings-notice" style="margin-top:8px" role="status"></div>
+          </section>
           <div class="metrics">
             <article class="metric"><div class="metric-label">Signed-in users</div><div id="users-total" class="metric-value">—</div></article>
             <article class="metric"><div class="metric-label">Google sign-ins</div><div id="users-google" class="metric-value">—</div></article>
@@ -302,7 +316,7 @@
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>User</th><th>Sign-in method</th><th>Controllers</th><th>Last sign-in</th><th>Joined</th></tr></thead>
+              <thead><tr><th>User</th><th>App</th><th>Sign-in method</th><th>Controllers</th><th>Last sign-in</th><th>Joined</th></tr></thead>
               <tbody id="user-rows"></tbody>
             </table>
             <div id="users-empty" class="empty" hidden>No users match this filter.</div>
@@ -413,6 +427,7 @@
       let devices = [];
       let users = [];
       let latestVersion = null;
+      let latestAppRelease = null;
       let activeMainTab = 'fleet';
       let activeFilter = 'all';
       let activeUserFilter = 'all';
@@ -520,8 +535,12 @@
                 `<button class="device-chip" type="button" data-open-logs="${escapeHtml(d.id)}">${escapeHtml(d.name)} · ${escapeHtml(d.id)}</button>`,
               ).join('')}</div>`
             : '<span class="secondary">No tanks claimed</span>';
+          const appInfo = u.appVersion
+            ? `<strong>v${escapeHtml(u.appVersion.version)}</strong><span class="secondary">${escapeHtml(u.appVersion.updateId ? `update ${u.appVersion.updateId.slice(0, 8)}` : 'built-in bundle')}${u.appVersion.channel ? ` · ${escapeHtml(u.appVersion.channel)}` : ''}${u.appVersion.platform ? ` · ${escapeHtml(u.appVersion.platform)}` : ''}</span><span class="secondary">${u.appVersion.updatedAt ? `Seen ${escapeHtml(timeAgo(u.appVersion.updatedAt))}` : ''}${u.pushPhoneCount ? ` · ${u.pushPhoneCount} phone${u.pushPhoneCount === 1 ? '' : 's'} alerts on` : ''}</span>`
+            : `<span class="secondary">Not reported yet</span>${u.pushPhoneCount ? `<span class="secondary">${u.pushPhoneCount} phone${u.pushPhoneCount === 1 ? '' : 's'} alerts on</span>` : ''}`;
           return `<tr>
             <td data-label="User"><div class="user-cell"><span class="user-avatar" aria-hidden="true">${escapeHtml(userInitials(u))}</span><div><span class="device-name">${escapeHtml(name)}</span><span class="device-id">${escapeHtml(u.email || 'No email')}${u.emailVerified ? ' · verified' : ''}</span><span class="device-id">${escapeHtml(u.uid)}</span></div></div></td>
+            <td data-label="App">${appInfo}</td>
             <td data-label="Sign-in method"><div class="provider-list">${badges}</div>${u.googleUid ? `<span class="secondary">Google ID: ${escapeHtml(u.googleUid)}</span>` : ''}</td>
             <td data-label="Controllers">${owned}</td>
             <td data-label="Last sign-in"><span>${escapeHtml(timeAgo(u.lastSignInAt))}</span><span class="secondary">${escapeHtml(formatDateTime(u.lastSignInAt))}</span></td>
@@ -529,6 +548,12 @@
           </tr>`;
         }).join('');
         $('users-empty').hidden = shown.length > 0;
+        if (latestAppRelease?.requestedAt) {
+          const noteText = latestAppRelease.note ? ` · "${latestAppRelease.note}"` : '';
+          $('app-release-status').textContent = `Last pushed ${timeAgo(latestAppRelease.requestedAt)} (${formatDateTime(latestAppRelease.requestedAt)})${noteText}. Any open or next-opened phone checks EAS Updates automatically.`;
+        } else {
+          $('app-release-status').textContent = 'Publish an update via EAS first, then push to tell open apps to reload now and optionally notify sleeping phones.';
+        }
       }
       function render() {
         $('tab-fleet').textContent = `Controllers (${devices.length})`;
@@ -676,6 +701,7 @@
           devices = Array.isArray(data.devices) ? data.devices : [];
           users = Array.isArray(data.users) ? data.users : [];
           latestVersion = data.release?.version || null;
+          latestAppRelease = data.appRelease || null;
           render();
           renderUsers();
           setNotice(`Updated ${new Date(data.serverTime || Date.now()).toLocaleTimeString()}`);
@@ -882,6 +908,7 @@
           schedule_skipped: 'Scheduled fill skipped', node_battery_low: 'Sensor battery low',
           node_offline: 'Sensor disconnected', node_online: 'Sensor reconnected',
           device_boot: 'Controller restarted', firmware_updated: 'Firmware updated',
+          firmware_rollback: 'Firmware update rolled back',
           leak_suspected: 'Possible leak', pump_slow: 'Slow filling detected',
         };
         return labels[code] || readableCode(code);
@@ -1272,6 +1299,37 @@
         }
       }
       $('settings-form').addEventListener('submit', (event) => void saveAdminSettings(event));
+      $('push-app-update-btn').addEventListener('click', async () => {
+        const btn = $('push-app-update-btn');
+        const note = $('app-update-note').value.trim();
+        const notify = $('app-update-notify').checked;
+        if (!window.confirm('Send an immediate OTA update check to all AquaSense user & family apps? Make sure the EAS update has already been published.')) {
+          return;
+        }
+        btn.disabled = true;
+        setNotice('Sending app update signal…', false, $('app-update-notice'));
+        try {
+          const response = await apiFetch('/api/app-update', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ note, notify }),
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || 'Could not trigger app update.');
+          latestAppRelease = data.appRelease || latestAppRelease;
+          renderUsers();
+          const pushMsg = notify
+            ? (data.pushError
+              ? `Live signal saved, but push failed: ${data.pushError}`
+              : `Sent live app update signal and notified ${data.notifiedPhones} of ${data.totalPhones} registered phone(s).`)
+            : 'Sent live app update signal (no push notification sent).';
+          setNotice(pushMsg, Boolean(data.pushError), $('app-update-notice'));
+        } catch (error) {
+          setNotice(error.message || 'Could not trigger app update.', true, $('app-update-notice'));
+        } finally {
+          btn.disabled = false;
+        }
+      });
       $('pair-id-btn').addEventListener('click', () => {
         const nodeId = Number($('pair-node-id').value);
         if (!Number.isInteger(nodeId) || nodeId <= 0) {

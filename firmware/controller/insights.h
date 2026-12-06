@@ -101,7 +101,7 @@ static void istDateText(uint32_t day, char* out, size_t n) {
 
 static void leakCheck(uint32_t day, int hour) {
   if (hour == LEAK_FROM_HOUR && !(leakWatch.on && leakWatch.day == day)) {
-    leakWatch.on = !relayOn && lastReadingValid && state != State::FAULT;
+    leakWatch.on = !relayOn && nodeOnline() && lastReadingValid && state != State::FAULT;
     leakWatch.day = day;
     leakWatch.startPct = lastLevelPct;
     leakWatch.starts = motorStarts;
@@ -111,7 +111,7 @@ static void leakCheck(uint32_t day, int hour) {
   if (hour != LEAK_TO_HOUR || !leakWatch.on || leakWatch.day != day) return;
   leakWatch.on = false;
   // The pump ran, or no reading: this night says nothing (and breaks a streak of nights)
-  if (relayOn || motorStarts != leakWatch.starts || !lastReadingValid) {
+  if (relayOn || motorStarts != leakWatch.starts || !nodeOnline() || !lastReadingValid) {
     LOG("[INSIGHT] Night leak check skipped (pump ran or no reading)");
     return;
   }

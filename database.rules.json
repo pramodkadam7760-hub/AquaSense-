@@ -57,6 +57,28 @@
           ".write": "auth != null && auth.uid === $uid",
           ".validate": "newData.val() === 'en' || newData.val() === 'kn' || newData.val() === 'hi'"
         },
+        "appVersion": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.hasChildren(['version', 'updatedAt'])",
+          "version": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 32"
+          },
+          "updateId": {
+            ".validate": "newData.isString() && newData.val().length <= 64"
+          },
+          "channel": {
+            ".validate": "newData.isString() && newData.val().length <= 32"
+          },
+          "platform": {
+            ".validate": "newData.val() === 'android' || newData.val() === 'ios'"
+          },
+          "updatedAt": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
         "devices": {
           "$deviceId": {
             ".write": "auth != null && ((!newData.exists() && (auth.uid === $uid || root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid)) || (auth.uid === $uid && !root.child('retiredControllers').child($deviceId).exists() && (newData.parent().parent().parent().parent().child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid || newData.parent().parent().parent().parent().child('devices').child($deviceId).child('members').child(auth.uid).exists())))",
@@ -287,6 +309,10 @@
       ".write": false
     },
     "firmware": {
+      ".read": "auth != null",
+      ".write": false
+    },
+    "appRelease": {
       ".read": "auth != null",
       ".write": false
     }

@@ -63,7 +63,7 @@ function parseAuthTime(value) {
 }
 
 /** Build dashboard summaries for signed-in human accounts (excluding `device_*` controller logins). */
-export function summarizeAuthUsers(rawUsers, devices = []) {
+export function summarizeAuthUsers(rawUsers, devices = [], usersMeta = {}) {
   const ownedByUid = new Map();
   for (const device of devices) {
     if (!device?.ownerUid) continue;
@@ -81,6 +81,12 @@ export function summarizeAuthUsers(rawUsers, devices = []) {
     const providerData = Array.isArray(user.providerData) ? user.providerData : [];
     const googleInfo = providerData.find((item) => item?.providerId === 'google.com') ?? null;
     const providers = [...new Set(providerData.map((item) => item?.providerId).filter(Boolean))];
+    const meta = usersMeta?.[user.uid] && typeof usersMeta[user.uid] === 'object' ? usersMeta[user.uid] : {};
+    const appMeta = meta.appVersion && typeof meta.appVersion === 'object' ? meta.appVersion : null;
+    const pushTokens = meta.pushTokens && typeof meta.pushTokens === 'object' ? meta.pushTokens : {};
+    const pushPhoneCount = Object.values(pushTokens).filter(
+      (record) => typeof record?.token === 'string' && record.token.startsWith('ExponentPushToken['),
+    ).length;
     users.push({
       uid: user.uid,
       displayName: user.displayName || googleInfo?.displayName || null,
@@ -93,6 +99,16 @@ export function summarizeAuthUsers(rawUsers, devices = []) {
       disabled: user.disabled === true,
       isAdmin: user.customClaims?.admin === true,
       devices: ownedByUid.get(user.uid) ?? [],
+      appVersion: appMeta?.version
+        ? {
+            version: String(appMeta.version),
+            updateId: appMeta.updateId ? String(appMeta.updateId) : null,
+            channel: appMeta.channel ? String(appMeta.channel) : null,
+            platform: appMeta.platform ? String(appMeta.platform) : null,
+            updatedAt: Number.isFinite(appMeta.updatedAt) ? appMeta.updatedAt : null,
+          }
+        : null,
+      pushPhoneCount,
     });
   }
 
@@ -323,4 +339,53 @@ export function renderJoinPageHtml(searchParams, options = {}) {
 </html>`;
 
   return { valid, html };
+}
+
+const APP_UPDATE_COPY = {
+  en: {
+    title: 'AquaSense update ready',
+    body: 'Open AquaSense to update automatically.',
+  },
+  hi: {
+    title: 'AquaSense अपडेट तैयार है',
+    body: 'नया अपडेट अपने आप पाने के लिए AquaSense खोलें।',
+  },
+  kn: {
+    title: 'AquaSense ಅಪ್‌ಡೇಟ್ ಸಿದ್ಧವಾಗಿದೆ',
+    body: 'ಹೊಸ ಅಪ್‌ಡೇಟ್ ಪಡೆಯಲು AquaSense ತೆರೆಯಿರಿ.',
+  },
+};
+
+/** Build deduplicated Expo push messages to nudge all registered user/family phones to update the app. */
+export function buildAppUpdatePushTargets(usersData = {}, { note = '', requestedAt = Date.now() } = {}) {
+  const targets = [];
+  const seenTokens = new Set();
+  const cleanNote = String(note ?? '').trim();
+
+  for (const [uid, user] of Object.entries(usersData ?? {})) {
+    if (!user || typeof user !== 'object') continue;
+    const locale = APP_UPDATE_COPY[user.notificationLocale] ? user.notificationLocale : 'en';
+    const copy = APP_UPDATE_COPY[locale];
+    for (const [tokenKey, record] of Object.entries(user.pushTokens ?? {})) {
+      const token = record?.token;
+      if (typeof token !== 'string' || !token.startsWith('ExponentPushToken[')) continue;
+      if (seenTokens.has(token)) continue;
+      seenTokens.add(token);
+      targets.push({
+        uid,
+        tokenKey,
+        message: {
+          to: token,
+          sound: 'default',
+          title: copy.title,
+          body: cleanNote || copy.body,
+          priority: 'high',
+          channelId: 'aquasense-alerts',
+          data: { appUpdate: true, requestedAt, route: '/' },
+        },
+      });
+    }
+  }
+
+  return targets;
 }

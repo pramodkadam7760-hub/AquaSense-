@@ -103,6 +103,8 @@ export default function AddDeviceScreen() {
   const [claiming, setClaiming] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [waitStart, setWaitStart] = useState(() => Date.now());
+  const [baselineUpdatedAt, setBaselineUpdatedAt] = useState<number | null>(null);
+  const [timedOut, setTimedOut] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<{
     deviceId?: string;
     claim?: string;
@@ -191,6 +193,8 @@ export default function AddDeviceScreen() {
     try {
       await claimDevice(deviceId, claim, name.trim() || t('addDevice.tankNameDefault'), litres);
       selectDevice(deviceId);
+      setTimedOut(false);
+      setBaselineUpdatedAt(null);
       setWaitStart(Date.now());
       setStep('wifi');
     } catch (e) {
@@ -215,12 +219,22 @@ export default function AddDeviceScreen() {
 
   // ---- A4 wait for the controller's first report
   const { state } = useDeviceState(step === 'wifi' ? deviceId : null);
-  const online = state != null && (USE_MOCK || state.updatedAt >= waitStart);
+  useEffect(() => {
+    if (step !== 'wifi' || baselineUpdatedAt !== null) return;
+    const delay = state != null ? 0 : 1000;
+    const snapshotAt = state?.updatedAt ?? 0;
+    const id = setTimeout(() => setBaselineUpdatedAt((cur) => cur ?? snapshotAt), delay);
+    return () => clearTimeout(id);
+  }, [step, state, baselineUpdatedAt]);
+  const freshByClock =
+    state != null && state.updatedAt >= waitStart - 90_000;
+  const freshByBaseline =
+    state != null && baselineUpdatedAt !== null && state.updatedAt > baselineUpdatedAt;
+  const online = state != null && (USE_MOCK || freshByClock || freshByBaseline);
   // The settings saved on the controller (its setup page), shown as soon as it connects
   const { config } = useDeviceConfig(step === 'wifi' ? deviceId : null);
-  const [timedOut, setTimedOut] = useState(false);
   useEffect(() => {
-    if (step !== 'wifi' || online || !USE_MOCK) return;
+    if (step !== 'wifi' || online) return;
     const id = setTimeout(
       () => setTimedOut(true),
       Math.max(0, waitStart + WAIT_TIMEOUT_MS - Date.now()),
@@ -435,7 +449,7 @@ export default function AddDeviceScreen() {
             </GlassCard>
           )}
 
-          {(USE_MOCK || online) && (
+          {(USE_MOCK || online || timedOut) && (
             <GlassCard style={styles.center}>
               {online ? (
                 <>
@@ -509,6 +523,7 @@ export default function AddDeviceScreen() {
                     label={t('addDevice.waitAgain')}
                     onPress={() => {
                       setTimedOut(false);
+                      setBaselineUpdatedAt(state?.updatedAt ?? 0);
                       setWaitStart(Date.now());
                     }}
                     style={styles.stretch}

@@ -58,6 +58,7 @@
     "invalid_code": "Invalid code. Check the code on the controller label.",
     "invalid_device_id": "Device ID should look like AQS-A1B2C3.",
     "not_found": "This device is no longer available.",
+    "permission": "You don't have permission for this device.",
     "validation": "Please check the highlighted values.",
     "not_ready": "Waiting for the controller. It shares its settings once its setup is saved and it is on Wi-Fi.",
     "network": "No internet connection. Please try again.",
@@ -374,6 +375,7 @@
       "node_online": "Tank sensor back online at {{time}}",
       "device_boot": "Power restored at {{time}}",
       "firmware_updated": "Controller updated to firmware {{fw}} at {{time}}",
+      "firmware_rollback": "Firmware update {{fw}} failed — controller restored previous version at {{time}}",
       "leak_suspected": "Possible leak: the level fell {{n}} % overnight with the pump off, two nights in a row ({{time}})",
       "pump_slow": "The pump fills {{n}} % slower than usual. Check the pump filter and water supply ({{time}})"
     },
@@ -403,6 +405,7 @@
       "node_online": "Sensor back online",
       "device_boot": "Power restored",
       "firmware_updated": "Controller updated",
+      "firmware_rollback": "Update failed · restored previous",
       "leak_suspected": "Possible leak (−{{n}} % overnight)",
       "pump_slow": "Pump {{n}} % slower than usual"
     },
