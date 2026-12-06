@@ -591,6 +591,8 @@ static int cloudRequest(WiFiClientSecure& client, bool keepOpen, const char* met
   if (code == 401) cloudHaveToken = false;
   return code;
 }
+static bool cloudOkCode(int code) { return code == 200 || code == 204; }
+
 static int cloudDb(const char* method, const char* sub, const String& body, String* response = nullptr) {
   String url = cloudPath(sub);
   if (response == nullptr && strcmp(method, "GET") != 0) url += "&print=silent";
@@ -786,11 +788,11 @@ static bool cloudServiceEvents() {
     serializeJson(doc, body);
     int code = cloudDb("POST", "/events", body);
     if (code <= 0 || code == 401 || code >= 500) return false;   // try again later
-    if (code != 200) LOG("[CLOUD] Event %s refused (HTTP %d) - dropped", e.type, code);
+    if (!cloudOkCode(code)) LOG("[CLOUD] Event %s refused (HTTP %d) - dropped", e.type, code);
     xQueueReceive(cloudEvents, &e, 0);
     if (!cloudFlushUrgentState()) return false;
 #if CONTROLLER_DIRECT_PUSH
-    if (code == 200) notifyForEvent(e);                  // the owner's alert, if switched on
+    if (cloudOkCode(code)) notifyForEvent(e);            // the owner's alert, if switched on
 #endif
   }
   return true;
@@ -806,7 +808,7 @@ static bool cloudAnswer(const char* id, const char* status, const char* reason) 
   serializeJson(doc, body);
   int code = cloudDb("PATCH", sub.c_str(), body);
   if (code <= 0 || code == 401 || code >= 500) return false;
-  if (code != 200) LOG("[CLOUD] Answer to command %s refused (HTTP %d)", id, code);
+  if (!cloudOkCode(code)) LOG("[CLOUD] Answer to command %s refused (HTTP %d)", id, code);
   return true;
 }
 static bool cloudServiceAnswers() {
@@ -863,7 +865,7 @@ static bool cloudPublishSettings() {
   serializeJson(doc, body);
   int code = cloudDb("PUT", "/config", body);
   if (code <= 0 || code == 401 || code >= 500) { cloudPublishWanted = true; return false; }
-  if (code != 200) LOG("[CLOUD] Settings outside the app's limits (HTTP %d) - not shown in the app", code);
+  if (!cloudOkCode(code)) LOG("[CLOUD] Settings outside the app's limits (HTTP %d) - not shown in the app", code);
   else LOG("[CLOUD] Controller settings sent to the app");
   if (wasDirty && !cloudPublishWanted) { cloudDirty = false; cloudDirtySent = true; }
   return true;
@@ -950,7 +952,7 @@ static bool cloudPublishAdminSettings() {
   serializeJson(doc, body);
   int code = cloudDb("PUT", "/adminConfig", body);
   if (code <= 0 || code == 401 || code >= 500) { cloudAdminPublishWanted = true; return false; }
-  if (code == 200) LOG("[CLOUD] Installer settings sent to admin dashboard");
+  if (cloudOkCode(code)) LOG("[CLOUD] Installer settings sent to admin dashboard");
   else LOG("[CLOUD] Admin settings write failed (HTTP %d)", code);
   return true;
 }
@@ -1005,7 +1007,7 @@ static bool cloudServiceLevels() {
       code = cloudDb("PATCH", sub.c_str(), body);
     }
     if (code <= 0 || code == 401 || code >= 500) return false;   // try again later
-    if (code != 200) LOG("[CLOUD] Level %s %02u refused (HTTP %d) - dropped", l.date, l.hour, code);
+    if (!cloudOkCode(code)) LOG("[CLOUD] Level %s %02u refused (HTTP %d) - dropped", l.date, l.hour, code);
     xQueueReceive(cloudLevels, &l, 0);
   }
   return true;
@@ -1326,7 +1328,7 @@ static bool cloudStep() {
     String body;
     serializeJson(doc, body);
     int code = cloudDb("PATCH", "/info", body);
-    if (code != 200) { LOG("[CLOUD] info write failed (HTTP %d)", code); return false; }
+    if (!cloudOkCode(code)) { LOG("[CLOUD] info write failed (HTTP %d)", code); return false; }
     cloudStateSent = false;          // full state right away (it also sets the clock)
     cloudConfigFetched = false;      // and compare settings right away
     cloudAdminFetched = false;       // and installer/dry-run settings right away
