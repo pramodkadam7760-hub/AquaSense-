@@ -486,14 +486,25 @@ const server = createServer(async (req, res) => {
         payload.minutes = mins;
       }
 
+      const initialStateSnap =
+        cmd === 'update_firmware'
+          ? await db.ref(`devices/${deviceId}/state`).get()
+          : null;
+      const initialFw = String(initialStateSnap?.val()?.fw || '');
+      const initialOtaAt = Number(initialStateSnap?.val()?.updatedAt) || 0;
+      const otaRef = cmd === 'update_firmware' ? db.ref(`devices/${deviceId}/state`) : null;
+
       const cmdRef = db.ref(`devices/${deviceId}/commands`).push();
+      const timeoutMs = cmd === 'update_firmware' ? 25_000 : 10_000;
       const result = await new Promise((resolve) => {
         let settled = false;
+        let sawOtaActivity = false;
         const finish = (outcome) => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
           cmdRef.off('value', onVal);
+          if (otaRef) otaRef.off('value', onOtaState);
           resolve(outcome);
         };
         const onVal = (snap) => {
@@ -501,11 +512,36 @@ const server = createServer(async (req, res) => {
           if (!val || val.status === 'pending') return;
           finish({ status: val.status, reason: val.reason ?? null });
         };
+        const onOtaState = (snap) => {
+          const st = snap.val();
+          if (!st || typeof st !== 'object') return;
+          const updatedAt = Number(st.updatedAt) || 0;
+          const fw = String(st.fw || '');
+          const fwChanged = !!(initialFw && fw && fw !== initialFw);
+          if (updatedAt <= initialOtaAt && !fwChanged) return;
+          const otaStatus = String(st.ota?.status || '');
+          if (otaStatus === 'failed') {
+            finish({ status: 'rejected', reason: st.ota?.error || 'ota_failed' });
+          } else if (
+            otaStatus === 'downloading' ||
+            otaStatus === 'installing' ||
+            otaStatus === 'restarting' ||
+            otaStatus === 'up_to_date' ||
+            fwChanged
+          ) {
+            sawOtaActivity = true;
+            finish({ status: 'done', reason: otaStatus === 'up_to_date' ? 'up_to_date' : 'ota_started' });
+          }
+        };
         const timer = setTimeout(() => {
           void cmdRef.remove().catch(() => undefined);
-          finish({ status: 'timeout', reason: null });
-        }, 10_000);
+          finish({
+            status: sawOtaActivity ? 'done' : 'timeout',
+            reason: sawOtaActivity ? 'ota_started' : null,
+          });
+        }, timeoutMs);
         cmdRef.on('value', onVal, () => finish({ status: 'timeout', reason: null }));
+        if (otaRef) otaRef.on('value', onOtaState, () => undefined);
         req.on('close', () => finish({ status: 'closed', reason: null }));
         void cmdRef.set(payload).catch(() => finish({ status: 'error', reason: 'write_failed' }));
       });

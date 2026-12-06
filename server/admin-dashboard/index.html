@@ -1201,13 +1201,20 @@
           const data = await response.json();
           if (!response.ok) throw new Error(data.error || 'Command failed.');
           if (data.status === 'done') {
-            setNotice(`${commandLabel(cmd)}: done.`, false, $('cmd-notice'));
+            const msg = cmd === 'update_firmware'
+              ? (data.reason === 'up_to_date'
+                ? 'Controller is already on the latest firmware.'
+                : 'Firmware update started — controller will briefly show offline while restarting into the new version.')
+              : `${commandLabel(cmd)}: done.`;
+            setNotice(msg, false, $('cmd-notice'));
             setTimeout(() => {
               if (selectedDeviceId) void openLogs(selectedDeviceId, true);
               void loadDevices();
             }, 900);
           } else if (data.status === 'rejected') {
             setNotice(`${commandLabel(cmd)} rejected: ${readableCode(data.reason || 'rejected')}.`, true, $('cmd-notice'));
+          } else if (cmd === 'reboot') {
+            setNotice('Reboot command sent — controller will briefly go offline while restarting.', false, $('cmd-notice'));
           } else {
             setNotice(`${commandLabel(cmd)}: controller did not answer (offline or older firmware).`, true, $('cmd-notice'));
           }
