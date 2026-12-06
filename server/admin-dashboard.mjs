@@ -672,6 +672,34 @@ const server = createServer(async (req, res) => {
       }
       return;
     }
+    if (isRead && /^\/firmware\/controller-\d+\.\d+\.\d+\.bin$/.test(url.pathname)) {
+      const fwDir = process.env.AQUASENSE_FIRMWARE_DIR || '/var/lib/aquasense/firmware';
+      const fwFile = url.pathname.slice('/firmware/'.length);
+      const fwPath = `${fwDir}/${fwFile}`;
+      try {
+        const info = await stat(fwPath);
+        if (!info.isFile()) throw new Error('not_file');
+        res.writeHead(200, {
+          'content-type': 'application/octet-stream',
+          'content-length': info.size,
+          'cache-control': 'public, max-age=31536000, immutable',
+          'x-content-type-options': 'nosniff',
+        });
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+        createReadStream(fwPath)
+          .on('error', () => {
+            if (!res.headersSent) json(res, 500, { error: 'Could not read firmware file.' });
+            else res.destroy();
+          })
+          .pipe(res);
+      } catch {
+        json(res, 404, { error: 'Firmware binary not found.' });
+      }
+      return;
+    }
     if (isRead && url.pathname === '/favicon.ico') {
       res.writeHead(200, {
         'content-type': 'image/x-icon',
