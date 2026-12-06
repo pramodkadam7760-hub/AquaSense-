@@ -1,13 +1,9 @@
 // Card used on every page: white (dark: navy), rounded, soft shadow (Pulse style).
-// `frost` gives the Blom-style frosted tile used on the Tank screen. `enter` = position in the
-// page: cards slide up one after another when the page opens (skipped with Reduce Motion).
+// `frost` gives the Blom-style frosted tile used on the Tank screen.
 import type { ReactNode } from 'react';
-import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { FadeInDown } from 'react-native-reanimated';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { useTheme } from '@/theme';
-
-const STAGGER_MS = 70;
 
 export function GlassCard({
   children,
@@ -15,7 +11,6 @@ export function GlassCard({
   padded = true,
   radius,
   frost,
-  enter,
 }: {
   children?: ReactNode;
   style?: StyleProp<ViewStyle>;
@@ -23,20 +18,12 @@ export function GlassCard({
   radius?: number;
   /** Translucent frosted tile instead of the solid card. */
   frost?: boolean;
-  /** Order on the page for the slide-up entrance (0 = first). */
+  /** Legacy prop kept for callers; entrance bounce animation disabled for snappy transitions. */
   enter?: number;
 }) {
   const { colors } = useTheme();
   return (
-    <Animated.View
-      entering={
-        enter != null
-          ? FadeInDown.delay(Math.min(enter, 8) * STAGGER_MS)
-              .duration(420)
-              .springify()
-              .damping(18)
-          : undefined
-      }
+    <View
       style={[
         styles.card,
         {
@@ -50,7 +37,7 @@ export function GlassCard({
       ]}
     >
       {children}
-    </Animated.View>
+    </View>
   );
 }
 

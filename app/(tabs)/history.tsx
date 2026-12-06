@@ -6,7 +6,6 @@ import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { DateBubbles } from '@/components/DateBubbles';
@@ -252,8 +251,8 @@ export default function HistoryScreen() {
           <Muted>{filter === 'alerts' ? t('history.noAlerts') : t('history.emptyDay')}</Muted>
         </GlassCard>
       ) : (
-        groups.map((g, gi) => (
-          <Animated.View key={g.dateKey} entering={FadeInDown.delay(80 + Math.min(gi, 4) * 80)}>
+        groups.map((g) => (
+          <View key={g.dateKey}>
             <GlassCard style={styles.list}>
               {g.items.map((item, i) => {
                 const divider = i < g.items.length - 1;
@@ -264,7 +263,7 @@ export default function HistoryScreen() {
                 );
               })}
             </GlassCard>
-          </Animated.View>
+          </View>
         ))
       )}
 
