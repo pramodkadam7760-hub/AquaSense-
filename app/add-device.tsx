@@ -167,7 +167,10 @@ export default function AddDeviceScreen() {
       selectDevice(id);
       router.dismissTo('/');
     } catch (e) {
-      setClaimError(t(`errors.${errorCode(e)}`));
+      const errCode = errorCode(e);
+      setClaimError(
+        t(errCode === 'invalid_code' ? 'share.invalidShareCode' : `errors.${errCode}`),
+      );
     } finally {
       setClaiming(false);
     }

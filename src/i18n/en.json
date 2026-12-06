@@ -886,6 +886,7 @@
     "leaveTitle": "Leave shared tank?",
     "leaveBody": "\"{{name}}\" will be removed from your phone.",
     "leaveConfirm": "Leave",
-    "leftTank": "Left shared tank"
+    "leftTank": "Left shared tank",
+    "invalidShareCode": "Invalid or expired share code. Ask the tank owner for a new invite link or code."
   }
 }

@@ -60,7 +60,7 @@ export default function JoinSharedTankScreen() {
           router.replace('/');
           return;
         }
-        setError(i18n.t(`errors.${code}`));
+        setError(i18n.t(code === 'invalid_code' ? 'share.invalidShareCode' : `errors.${code}`));
       }
     })();
 

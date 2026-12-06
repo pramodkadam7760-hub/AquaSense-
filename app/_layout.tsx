@@ -17,7 +17,7 @@ import {
   usePathname,
 } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { AnimatedSplash } from '@/components/AnimatedSplash';
@@ -40,6 +40,7 @@ export default function RootLayout() {
   const setPendingJoin = useAppStore((s) => s.setPendingJoin);
   const pathname = usePathname();
   const uid = user?.uid;
+  const authStatusRef = useRef({ ready: false, signedIn: false });
   const theme = useTheme();
   // Outfit is loaded at runtime so it also works in Expo Go and on web. If loading fails we
   // carry on with the system font rather than blocking the app.
@@ -52,6 +53,10 @@ export default function RootLayout() {
   });
   const fontsReady = fontsLoaded || fontError != null;
   useNotificationLifecycle(ready && hydrated && fontsReady, user);
+
+  useEffect(() => {
+    authStatusRef.current = { ready: ready && hydrated && fontsReady, signedIn: user != null };
+  }, [ready, hydrated, fontsReady, user]);
 
   useEffect(() => {
     void i18n.changeLanguage(language === 'system' ? deviceLanguage() : language);
@@ -68,13 +73,18 @@ export default function RootLayout() {
   }, [ready, hydrated, fontsReady]);
 
   useEffect(() => {
-    const capture = (url: string | null) => {
+    const handleUrl = (url: string | null, isInitial: boolean) => {
       if (!url) return;
       const parsed = parseJoinInviteInput(url);
-      if (parsed) setPendingJoin(parsed);
+      if (!parsed) return;
+      // When already signed in at cold launch, Expo Router opens /join directly; don't push twice.
+      if (isInitial && authStatusRef.current.ready && authStatusRef.current.signedIn) return;
+      setPendingJoin(parsed);
     };
-    void Linking.getInitialURL().then(capture).catch(() => undefined);
-    const sub = Linking.addEventListener('url', (ev) => capture(ev.url));
+    void Linking.getInitialURL()
+      .then((url) => handleUrl(url, true))
+      .catch(() => undefined);
+    const sub = Linking.addEventListener('url', (ev) => handleUrl(ev.url, false));
     return () => sub.remove();
   }, [setPendingJoin]);
 

@@ -92,6 +92,7 @@ function dbError(e: unknown): ServiceError {
 export class FirebaseDeviceService implements DeviceService {
   private online = false;
   private onlineWaiters = new Set<() => void>();
+  private inFlightJoins = new Map<string, Promise<void>>();
 
   constructor() {
     onValue(ref(firebase.db, '.info/connected'), (s) => {
@@ -352,6 +353,46 @@ export class FirebaseDeviceService implements DeviceService {
     const user = firebase.auth.currentUser;
     if (!user) throw new ServiceError('unknown');
 
+    const flightKey = `${user.uid}:${id}`;
+    const existing = this.inFlightJoins.get(flightKey);
+    if (existing) return existing;
+
+    const task = this.runJoinSharedDevice(id, code, user).finally(() => {
+      if (this.inFlightJoins.get(flightKey) === task) {
+        this.inFlightJoins.delete(flightKey);
+      }
+    });
+    this.inFlightJoins.set(flightKey, task);
+    return task;
+  }
+
+  private async verifyJoinedViaRest(
+    id: string,
+    user: NonNullable<typeof firebase.auth.currentUser>,
+  ): Promise<boolean> {
+    const dbUrl = (firebase.db.app.options.databaseURL ?? '').replace(/\/+$/, '');
+    if (!dbUrl) return false;
+    try {
+      const token = await user.getIdToken();
+      const authParam = `auth=${encodeURIComponent(token)}`;
+      const infoRes = await fetch(`${dbUrl}/devices/${id}/info.json?${authParam}`);
+      if (!infoRes.ok || (await infoRes.json()) == null) return false;
+      await fetch(`${dbUrl}/users/${user.uid}/devices/${id}.json?${authParam}`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: 'true',
+      }).catch(() => undefined);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async runJoinSharedDevice(
+    id: string,
+    code: string,
+    user: NonNullable<typeof firebase.auth.currentUser>,
+  ): Promise<void> {
     // Wait briefly for the RTDB WebSocket; if slow or blocked on this network, fall back to HTTPS REST.
     if (!(await this.ensureOnline(2000))) {
       await this.joinSharedDeviceViaRest(id, code, user);
@@ -406,6 +447,8 @@ export class FirebaseDeviceService implements DeviceService {
       }
     }
     if (/permission/i.test(String((lastErr as { code?: unknown } | null)?.code ?? ''))) {
+      // If a concurrent join or stale local cache just succeeded, verify live server state before failing.
+      if (await this.verifyJoinedViaRest(id, user)) return;
       throw new ServiceError('invalid_code');
     }
     throw dbError(lastErr);
@@ -494,7 +537,10 @@ export class FirebaseDeviceService implements DeviceService {
       }
       throw new ServiceError('unknown');
     }
-    if (denied) throw new ServiceError('invalid_code');
+    if (denied) {
+      if (await this.verifyJoinedViaRest(id, user)) return;
+      throw new ServiceError('invalid_code');
+    }
     throw new ServiceError('unknown');
   }
 
