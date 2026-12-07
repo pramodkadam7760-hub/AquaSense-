@@ -33,7 +33,7 @@
 #define CLOUD_TOKEN_RENEW_MS     3000000UL   // ID tokens last 60 min: sign in again after 50
 #define CLOUD_STREAM_IDLE_MS       90000UL   // Firebase sends a keep-alive every ~30 s
 #define CLOUD_COMMAND_MAX_AGE_MS   30000UL   // spec 6.3: older commands expire
-#define CLOUD_CLEANUP_AGE_MS      600000UL   // answered commands older than 10 min are deleted
+#define CLOUD_CLEANUP_AGE_MS       60000UL   // answered commands older than 1 min are deleted
 #define CLOUD_RETRY_MIN_MS          3000UL
 #define CLOUD_RETRY_MAX_MS         30000UL
 #define CLOUD_STREAM_MAX_LINE      16384     // bigger stream messages are skipped
@@ -1097,7 +1097,7 @@ static uint8_t  cloudChunkState = 0;    // 0 = len line, 1 = payload, 2 = crlf a
 static char     cloudChunkLenBuf[12];
 static uint8_t  cloudChunkLenPos = 0;
 static uint32_t cloudStreamByteMs = 0, cloudCmdPollAtMs = 0;
-#define CLOUD_CMD_REST_POLL_MS 15000UL
+#define CLOUD_CMD_REST_POLL_MS 4000UL
 static uint32_t cloudStreamRetryAt = 0, cloudStreamBackoff = 0;
 static char     cloudHandled[8][32];
 static uint8_t  cloudHandledNext = 0;
@@ -1328,12 +1328,9 @@ static bool cloudServiceStream() {
   return true;
 }
 
-// Fallback REST poll whenever the SSE stream is closed or hasn't received frames recently,
-// ensuring commands never stall if an upstream proxy drops SSE.
+// Unconditional 4 s REST poll keeps commands working within ~4 s even when the SSE stream misses
+// push events or only delivers keep-alives, and keeps the cloudDb keep-alive TLS socket warm.
 static bool cloudServiceCommandsRest() {
-  bool streamHealthy = cloudStreamOpen && cloudStreamClient.connected() &&
-                       (millis() - cloudStreamByteMs < 45000UL);
-  if (streamHealthy) return true;
   if (cloudCmdPollAtMs && millis() - cloudCmdPollAtMs < CLOUD_CMD_REST_POLL_MS) return true;
   cloudCmdPollAtMs = millis();
 
