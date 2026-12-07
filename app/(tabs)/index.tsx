@@ -24,7 +24,7 @@ import { FaultBanner } from '@/components/FaultBanner';
 import { FlatTank } from '@/components/FlatTank';
 import { Logo } from '@/components/Logo';
 import { MotorButton } from '@/components/MotorButton';
-import { NoInternetBanner, OfflineBanner } from '@/components/OfflineBanner';
+import { NoInternetBanner, OfflineBanner, SensorOfflineBanner } from '@/components/OfflineBanner';
 import { SkyScene } from '@/components/SkyScene';
 import { HeaderButton, Screen } from '@/components/Screen';
 import { GlassCard } from '@/components/liquid/GlassCard';
@@ -327,6 +327,9 @@ export default function HomeScreen() {
 
           <NoInternetBanner />
           {offline && <OfflineBanner since={state?.updatedAt ?? null} />}
+          {!offline && state?.setupDone && !state.nodeOnline && fault === 'none' && (
+            <SensorOfflineBanner />
+          )}
           {fault !== 'none' && (
             <FaultBanner fault={fault} maxRunMin={config?.maxRunMin ?? DEFAULT_CONFIG.maxRunMin} />
           )}

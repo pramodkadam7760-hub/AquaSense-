@@ -100,7 +100,7 @@
 // ============================================================================
 //  FIXED PRODUCT CONSTANTS
 // ============================================================================
-#define FW_VERSION              "1.9.8"
+#define FW_VERSION              "1.9.9"
 #define SENSOR_BLIND_ZONE_CM    20.0f     // AJ-SR04M cannot see closer than this
 #define START_CONFIRM_COUNT     2         // consecutive low readings before start
 #define STOP_CONFIRM_COUNT      2         // consecutive full readings before stop
@@ -918,7 +918,7 @@ void handlePacket(int size) {
   lastSnr = snr;
   lastBattMv = battMv > 0 ? (uint16_t)battMv : 0;     // 0 = no battery circuit fitted
   if (wasOffline) addEvent("Tank Node back online");
-  if (nodeOfflineSent) { nodeOfflineSent = false; cloudEventSimple("node_online"); }
+  if (nodeOfflineSent) { nodeOfflineSent = false; cloudEventSimple("node_online"); cloudPushSnapshot(); }
 
   bool lowNow = (flags & FLAG_LOW_BATT) != 0;
   if (lowNow && !nodeBattLow) {
@@ -971,6 +971,7 @@ void radioService() {
         nodeOfflineSent = true;
         addEvent("Tank Node offline");
         cloudEventSimple("node_offline");
+        cloudPushSnapshot();
       }
       if (radioReady && !relayOn) radioRestart("Tank Node silent");
     }

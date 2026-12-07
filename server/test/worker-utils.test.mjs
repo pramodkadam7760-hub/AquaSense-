@@ -37,7 +37,7 @@ test('collects unique UIDs across owner and shared family members', () => {
   assert.deepEqual(uids, ['owner-1', 'member-1', 'member-2']);
 });
 
-test('formats leak and slow-pump notifications in addition to standard alerts', () => {
+test('formats leak, node_offline, and slow-pump notifications in addition to standard alerts', () => {
   const leak = notificationFor({ type: 'leak_suspected', dropPct: 12 }, 'Home tank', COPY.en);
   assert.equal(leak.pref, 'leak');
   assert.match(leak.body, /12%/);
@@ -45,6 +45,11 @@ test('formats leak and slow-pump notifications in addition to standard alerts', 
   const slow = notificationFor({ type: 'pump_slow', slowerPct: 35 }, 'Home tank', COPY.hi);
   assert.equal(slow.pref, 'pumpHealth');
   assert.match(slow.body, /35%/);
+
+  const offlineNode = notificationFor({ type: 'node_offline' }, 'Home tank', COPY.en);
+  assert.equal(offlineNode.pref, 'faults');
+  assert.equal(offlineNode.title, 'Tank sensor offline');
+  assert.match(offlineNode.body, /Home tank/);
 });
 
 test('builds localized per-user messages for owner and family members while respecting prefs', () => {

@@ -578,6 +578,20 @@
           const status = d.online
             ? '<span class="pill online"><span class="dot"></span>Online</span>'
             : '<span class="pill offline"><span class="dot"></span>Offline</span>';
+          const motorText = d.online
+            ? `<span class="secondary">${d.motorOn ? 'Motor ON' : 'Motor OFF'}</span>`
+            : `<span class="secondary">Last known: ${d.motorOn ? 'Motor ON' : 'Motor OFF'}</span>`;
+          const sensorWarn = d.online && !d.nodeOnline
+            ? '<span class="pill needs-update" style="margin-top:5px">Sensor offline</span>'
+            : '';
+          const loraQuality = d.nodeRssi == null
+            ? ''
+            : ((d.nodeRssi <= -100 || (d.nodeSnr != null && d.nodeSnr <= -9))
+              ? 'Weak'
+              : (d.nodeRssi <= -90 ? 'Fair' : 'Good'));
+          const loraInfo = d.nodeRssi != null
+            ? `<span class="secondary">LoRa ${escapeHtml(d.nodeRssi)} dBm${d.nodeSnr != null ? ` · SNR ${escapeHtml(d.nodeSnr)} dB` : ''} (${loraQuality})</span>`
+            : '';
           const firmware = d.firmware === 'Unknown' ? 'Unknown' : `v${escapeHtml(d.firmware)}`;
           const update = needsUpdate(d)
             ? `<span class="pill needs-update">Update to v${escapeHtml(latestVersion)}</span>`
@@ -588,8 +602,8 @@
             : '<span class="pill no-fault">No active fault</span>';
           return `<tr>
             <td data-label="Controller"><span class="device-name">${escapeHtml(d.name)}</span><span class="device-id">${escapeHtml(d.id)} · ${escapeHtml(ownerSummary(d.owner))}</span></td>
-            <td data-label="Connection">${status}${d.motorOn ? '<span class="secondary">Motor running</span>' : ''}</td>
-            <td data-label="Level"><div class="level-reading"><strong>${d.levelPct == null ? '—' : `${escapeHtml(d.levelPct)}%`}</strong><span class="secondary">${d.online && d.nodeOnline ? 'Current' : 'Last reported'}</span></div></td>
+            <td data-label="Connection">${status}${motorText}${sensorWarn}</td>
+            <td data-label="Level"><div class="level-reading"><strong>${d.levelPct == null ? '—' : `${escapeHtml(d.levelPct)}%`}</strong><span class="secondary">${d.online && d.nodeOnline ? 'Current' : 'Last reported'}</span></div>${loraInfo}</td>
             <td data-label="Firmware"><span class="firmware">${firmware}</span><span class="secondary">${update}</span></td>
             <td data-label="Fault">${fault}</td>
             <td data-label="Last seen">${escapeHtml(timeAgo(d.updatedAt))}</td>
@@ -748,11 +762,15 @@
               if (status.removed) {
                 devices = devices.filter((item) => item.id !== status.deviceId);
               } else {
+                if (status.fw) device.firmware = status.fw;
                 device.online = status.online;
                 device.updatedAt = status.updatedAt;
                 device.levelPct = status.levelPct;
                 device.nodeOnline = status.nodeOnline;
                 device.nodeBattMv = status.nodeBattMv;
+                device.nodeRssi = status.nodeRssi;
+                device.nodeSnr = status.nodeSnr;
+                device.wifiRssi = status.wifiRssi;
                 device.motorOn = status.motorOn;
                 device.fault = status.fault;
                 device.issues = (device.issues || []).filter((issue) =>
@@ -770,10 +788,13 @@
                     at: status.updatedAt || null,
                   });
                 } else if (status.setupDone && !status.nodeOnline) {
+                  const loraDetail = status.nodeRssi != null
+                    ? ` Last LoRa: ${status.nodeRssi} dBm${status.nodeSnr != null ? `, SNR ${status.nodeSnr} dB` : ''}.`
+                    : '';
                   device.issues.push({
                     type: 'sensor_offline',
                     title: 'Tank sensor not reporting',
-                    detail: 'The controller is online but has not heard from the tank sensor.',
+                    detail: `The controller is online but has not heard from the tank sensor.${loraDetail}`,
                     at: status.updatedAt,
                   });
                 }
@@ -932,11 +953,16 @@
         $('live-value').textContent = level;
         const isLive = data.online === true && data.nodeOnline === true && data.levelPct != null;
         const freshness = data.updatedAt ? `Controller update ${timeAgo(data.updatedAt)}` : 'No controller update received';
-        const sensorStatus = data.nodeOnline === false ? ' · sensor not reporting' : '';
-        const fwPart = data.fw ? ` · fw v${data.fw}` : '';
-        const motorPart = data.motorOn ? ' · Pump ON' : '';
-        $('live-meta').innerHTML = `<span class="live-status${isLive ? '' : ' stale'}">${isLive ? '● Live from sensor' : '● Last known reading'}</span><br>${escapeHtml(freshness + sensorStatus + fwPart + motorPart)}`;
-        syncUpdateFirmwareButton(data.fw);
+        const sensorStatus = data.nodeOnline === false ? ' · Sensor offline' : '';
+        const fwPart = (data.fw || data.firmware) ? ` · fw v${data.fw || data.firmware}` : '';
+        const motorPart = data.motorOn ? ' · Motor ON' : ' · Motor OFF';
+        const loraPart = data.nodeRssi != null
+          ? `LoRa ${data.nodeRssi} dBm${data.nodeSnr != null ? ` · SNR ${data.nodeSnr} dB` : ''}`
+          : 'LoRa —';
+        const wifiPart = data.wifiRssi != null ? ` · Wi-Fi ${data.wifiRssi} dBm` : '';
+        const battPart = data.nodeBattMv > 0 ? ` · Battery ${(data.nodeBattMv / 1000).toFixed(2)} V` : '';
+        $('live-meta').innerHTML = `<span class="live-status${isLive ? '' : ' stale'}">${isLive ? '● Live from sensor' : '● Last known reading'}</span><br>${escapeHtml(freshness + sensorStatus + fwPart + motorPart)}<br>${escapeHtml(loraPart + wifiPart + battPart)}`;
+        syncUpdateFirmwareButton(data.fw || data.firmware);
       }
       function syncUpdateFirmwareButton(fw) {
         const btn = document.querySelector('[data-admin-cmd="update_firmware"]');

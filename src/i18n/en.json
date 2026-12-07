@@ -223,6 +223,7 @@
       "resting": "Ready in {{time}}"
     },
     "offlineBanner": "Offline since {{time}}",
+    "sensorOfflineBanner": "Tank sensor offline — auto refill and pump start are paused until it reconnects.",
     "waitingFirst": "Waiting for the device…",
     "faultTitle": "Pump stopped for safety",
     "greetingMorning": "Good morning",

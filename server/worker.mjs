@@ -32,6 +32,7 @@ const MAX_SEEN_EVENT_IDS = 10_000;
 
 const seenEventIds = new Set();
 const watchedDevices = new Map();
+const lastLinkLostFaultAt = new Map();
 let offlineScanRunning = false;
 let lastPrunedAt = 0;
 
@@ -166,6 +167,16 @@ async function handleEvent(deviceId, eventId, event) {
   seenEventIds.add(key);
   while (seenEventIds.size > MAX_SEEN_EVENT_IDS) {
     seenEventIds.delete(seenEventIds.values().next().value);
+  }
+
+  if (event.type === 'fault_raised' && event.fault === 'LINK_LOST') {
+    lastLinkLostFaultAt.set(deviceId, Date.now());
+  }
+  // When the pump was running, LINK_LOST arrives right after node_offline; wait briefly so we
+  // don't send both alerts at once when the pump stopped for the same sensor drop.
+  if (event.type === 'node_offline') {
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    if (Date.now() - (lastLinkLostFaultAt.get(deviceId) ?? 0) < 5000) return;
   }
 
   await sendToHousehold(deviceId, event);

@@ -81,6 +81,9 @@ describe('motorAction (H4 order)', () => {
     expect(block(state({ updatedAt: NOW - 200_000, mode: 'FAULT', fault: 'SENSOR' }))).toBe(
       'offline',
     );
+    expect(block(state({ updatedAt: NOW - 200_000, motorOn: true, mode: 'RUNNING' }))).toBe(
+      'offline',
+    );
     expect(block(null)).toBe('offline');
   });
   it('2. startup delay', () => {

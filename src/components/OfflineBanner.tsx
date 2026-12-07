@@ -26,6 +26,23 @@ export function OfflineBanner({ since }: { since: number | null }) {
   );
 }
 
+/** Shown on Home when the controller is online but hasn't heard from the tank sensor. */
+export function SensorOfflineBanner() {
+  const { t } = useTranslation();
+  const { colors, typography, radius } = useTheme();
+  return (
+    <View
+      accessibilityRole="alert"
+      style={[styles.banner, { backgroundColor: colors.warningSoft, borderRadius: radius.md }]}
+    >
+      <MaterialCommunityIcons name="access-point-off" size={22} color={colors.warning} />
+      <Text style={[typography.bodyStrong, styles.text, { color: colors.text }]}>
+        {t('home.sensorOfflineBanner')}
+      </Text>
+    </View>
+  );
+}
+
 /** Shown on every page while the phone is offline; the page keeps its last saved data. */
 export function NoInternetBanner() {
   const { t } = useTranslation();

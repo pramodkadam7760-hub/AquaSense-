@@ -486,13 +486,17 @@ void cloudService() {
   otaService(cloudEverConnected);
   static unsigned long lastSnapMs = 0;
   static bool lastSnapRelay = false;
+  static bool lastSnapNodeOnline = false;
   static State lastSnapState = State::STARTUP_DELAY;
   static Fault lastSnapFault = Fault::NONE;
   unsigned long now = millis();
-  bool urgentSnap = relayOn != lastSnapRelay || state != lastSnapState || fault != lastSnapFault;
+  bool nowNodeOnline = cfg.nodeId != 0 && nodeOnline();
+  bool urgentSnap = relayOn != lastSnapRelay || state != lastSnapState ||
+                    fault != lastSnapFault || nowNodeOnline != lastSnapNodeOnline;
   if (!cloudReady || urgentSnap || now - lastSnapMs >= 200) {
     lastSnapMs = now;
     lastSnapRelay = relayOn;
+    lastSnapNodeOnline = nowNodeOnline;
     lastSnapState = state;
     lastSnapFault = fault;
     cloudPushSnapshot();
@@ -743,7 +747,8 @@ static bool cloudServiceState() {
   s = cloudSnap;
   portEXIT_CRITICAL(&cloudLock);
   uint32_t since = millis() - cloudStateAtMs;
-  bool urgent = s.motorOn != cloudSent.motorOn || s.mode != cloudSent.mode || s.fault != cloudSent.fault;
+  bool urgent = s.motorOn != cloudSent.motorOn || s.mode != cloudSent.mode ||
+                s.fault != cloudSent.fault || s.nodeOnline != cloudSent.nodeOnline;
   bool due = !cloudStateSent || since >= CLOUD_STATE_HEARTBEAT_MS ||
              cloudOtaKey() != cloudOtaKeySent ||
              (urgent && cloudStateChanged(s, cloudSent)) ||
@@ -753,14 +758,15 @@ static bool cloudServiceState() {
   return cloudWriteState(s);
 }
 
-// Immediately pushes /state if relay, mode, or fault changed while core 0 was busy elsewhere.
+// Immediately pushes /state if relay, mode, fault, or sensor link changed while core 0 was busy elsewhere.
 static bool cloudFlushUrgentState() {
   if (!cloudReady) return true;
   CloudSnapshot s;
   portENTER_CRITICAL(&cloudLock);
   s = cloudSnap;
   portEXIT_CRITICAL(&cloudLock);
-  bool urgent = s.motorOn != cloudSent.motorOn || s.mode != cloudSent.mode || s.fault != cloudSent.fault;
+  bool urgent = s.motorOn != cloudSent.motorOn || s.mode != cloudSent.mode ||
+                s.fault != cloudSent.fault || s.nodeOnline != cloudSent.nodeOnline;
   if (!urgent) return true;
   cloudStateAgain = false;
   return cloudWriteState(s);
@@ -1406,7 +1412,8 @@ static bool cloudUrgentPending() {
   s = cloudSnap;
   portEXIT_CRITICAL(&cloudLock);
   return !cloudStateSent || s.motorOn != cloudSent.motorOn ||
-         s.mode != cloudSent.mode || s.fault != cloudSent.fault;
+         s.mode != cloudSent.mode || s.fault != cloudSent.fault ||
+         s.nodeOnline != cloudSent.nodeOnline;
 }
 
 static void cloudTask(void*) {

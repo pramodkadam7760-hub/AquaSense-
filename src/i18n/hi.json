@@ -223,6 +223,7 @@
       "resting": "{{time}} में तैयार"
     },
     "offlineBanner": "{{time}} से ऑफ़लाइन",
+    "sensorOfflineBanner": "टैंक सेंसर ऑफ़लाइन है — दोबारा जुड़ने तक अपने आप भरना और पंप चालू होना रुके हैं।",
     "waitingFirst": "डिवाइस का इंतज़ार है…",
     "faultTitle": "सुरक्षा के लिए पंप रोका गया",
     "greetingMorning": "सुप्रभात",

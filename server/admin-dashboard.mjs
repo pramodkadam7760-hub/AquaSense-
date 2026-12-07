@@ -128,11 +128,15 @@ function fleetStatus(deviceId, state, now = Date.now()) {
   const updatedAt = Number(state?.updatedAt) || 0;
   return {
     deviceId,
+    fw: state?.fw || null,
     online: updatedAt > 0 && now - updatedAt <= OFFLINE_AFTER_MS,
     updatedAt,
     levelPct: Number.isFinite(state?.levelPct) ? state.levelPct : null,
     nodeOnline: state?.nodeOnline === true,
     nodeBattMv: Number(state?.nodeBattMv) || null,
+    nodeRssi: Number.isFinite(state?.nodeRssi) ? state.nodeRssi : null,
+    nodeSnr: Number.isFinite(state?.nodeSnr) ? state.nodeSnr : null,
+    wifiRssi: Number.isFinite(state?.wifiRssi) ? state.wifiRssi : null,
     motorOn: state?.motorOn === true,
     fault: state?.fault && state.fault !== 'none' ? state.fault : null,
     otaFailed: state?.ota?.status === 'failed',
@@ -236,8 +240,14 @@ async function loadDevices() {
         const [title, detail] = faultDetails[state.fault] ?? ['Controller fault', String(state.fault)];
         issues.push({ type: state.fault, title, detail, at: updatedAt || null });
       }
+      const nodeRssi = Number.isFinite(state.nodeRssi) ? state.nodeRssi : null;
+      const nodeSnr = Number.isFinite(state.nodeSnr) ? state.nodeSnr : null;
+      const wifiRssi = Number.isFinite(state.wifiRssi) ? state.wifiRssi : null;
       if (online && state.setupDone && state.nodeOnline === false) {
-        issues.push({ type: 'sensor_offline', title: 'Tank sensor not reporting', detail: 'The controller is online but has not heard from the tank sensor.', at: updatedAt });
+        const loraDetail = nodeRssi != null
+          ? ` Last LoRa: ${nodeRssi} dBm${nodeSnr != null ? `, SNR ${nodeSnr} dB` : ''}.`
+          : '';
+        issues.push({ type: 'sensor_offline', title: 'Tank sensor not reporting', detail: `The controller is online but has not heard from the tank sensor.${loraDetail}`, at: updatedAt });
       }
       const battMv = Number(state.nodeBattMv) || 0;
       if (online && battMv > 0 && battMv < LOW_SENSOR_BATTERY_MV) {
@@ -267,6 +277,9 @@ async function loadDevices() {
         levelPct: Number.isFinite(state.levelPct) ? state.levelPct : null,
         nodeOnline: state.nodeOnline === true,
         nodeBattMv: battMv || null,
+        nodeRssi,
+        nodeSnr,
+        wifiRssi,
         motorOn: state.motorOn === true,
         fault: state.fault && state.fault !== 'none' ? state.fault : null,
         issues,
@@ -433,6 +446,10 @@ const server = createServer(async (req, res) => {
           updatedAt,
           online: updatedAt > 0 && Date.now() - updatedAt <= OFFLINE_AFTER_MS,
           nodeOnline: state.nodeOnline === true,
+          nodeBattMv: Number(state.nodeBattMv) || null,
+          nodeRssi: Number.isFinite(state.nodeRssi) ? state.nodeRssi : null,
+          nodeSnr: Number.isFinite(state.nodeSnr) ? state.nodeSnr : null,
+          wifiRssi: Number.isFinite(state.wifiRssi) ? state.wifiRssi : null,
           motorOn: state.motorOn === true,
           fault: state.fault && state.fault !== 'none' ? state.fault : null,
         })}\n\n`);

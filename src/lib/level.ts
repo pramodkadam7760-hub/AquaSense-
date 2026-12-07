@@ -101,8 +101,8 @@ export function motorAction(
   config: DeviceConfig | null,
   now: number,
 ): MotorAction {
-  if (state?.motorOn) return { action: 'stop' };
   if (!state || isOffline(state, now)) return { action: 'blocked', block: { kind: 'offline' } };
+  if (state.motorOn) return { action: 'stop' };
   if (state.mode === 'STARTUP_DELAY') return { action: 'blocked', block: { kind: 'startup' } };
   if (state.mode === 'FAULT') {
     if (LATCHED_FAULTS.includes(state.fault)) return { action: 'reset_fault' };

@@ -18,6 +18,8 @@ export const COPY = {
     faultBody: (fault) => fault,
     batteryTitle: 'Tank sensor battery low',
     batteryBody: 'Replace soon to avoid interruptions.',
+    nodeOfflineTitle: 'Tank sensor offline',
+    nodeOfflineBody: (name) => `${name} lost contact with the tank sensor. Auto refill is paused until it reconnects.`,
     offlineTitle: (name) => `${name} controller offline`,
     offlineBody: 'Check power and Wi-Fi.',
     leakTitle: 'Possible leak',
@@ -43,6 +45,8 @@ export const COPY = {
     faultBody: (fault) => fault,
     batteryTitle: 'टैंक सेंसर की बैटरी कम है',
     batteryBody: 'रुकावट से बचने के लिए जल्द बदलें।',
+    nodeOfflineTitle: 'टैंक सेंसर ऑफ़लाइन है',
+    nodeOfflineBody: (name) => `${name} में टैंक सेंसर से संपर्क टूट गया है। दोबारा जुड़ने तक अपने आप भरना रुका रहेगा।`,
     offlineTitle: (name) => `${name} कंट्रोलर ऑफ़लाइन है`,
     offlineBody: 'बिजली और वाई-फ़ाई जाँचें।',
     leakTitle: 'रिसाव हो सकता है',
@@ -68,6 +72,8 @@ export const COPY = {
     faultBody: (fault) => fault,
     batteryTitle: 'ಟ್ಯಾಂಕ್ ಸೆನ್ಸರ್ ಬ್ಯಾಟರಿ ಕಡಿಮೆಯಾಗಿದೆ',
     batteryBody: 'ಅಡಚಣೆ ತಪ್ಪಿಸಲು ಶೀಘ್ರದಲ್ಲೇ ಬದಲಾಯಿಸಿ.',
+    nodeOfflineTitle: 'ಟ್ಯಾಂಕ್ ಸೆನ್ಸರ್ ಆಫ್‌ಲೈನ್‌ನಲ್ಲಿದೆ',
+    nodeOfflineBody: (name) => `${name} ಟ್ಯಾಂಕ್ ಸೆನ್ಸರ್ ಸಂಪರ್ಕ ಕಡಿತಗೊಂಡಿದೆ. ಮತ್ತೆ ಸಂಪರ್ಕಗೊಳ್ಳುವವರೆಗೆ ಸ್ವಯಂ ಭರ್ತಿ ನಿಂತಿರುತ್ತದೆ.`,
     offlineTitle: (name) => `${name} ಕಂಟ್ರೋಲರ್ ಆಫ್‌ಲೈನ್‌ನಲ್ಲಿದೆ`,
     offlineBody: 'ವಿದ್ಯುತ್ ಮತ್ತು ವೈ-ಫೈ ಪರಿಶೀಲಿಸಿ.',
     leakTitle: 'ಸೋರಿಕೆ ಇರಬಹುದು',
@@ -106,6 +112,9 @@ export function notificationFor(event, tankName, copy) {
   if (event.type === 'fault_raised') {
     const fault = copy.faults[event.fault] ?? copy.faults.SENSOR;
     return { pref: 'faults', title: copy.faultTitle, body: copy.faultBody(fault) };
+  }
+  if (event.type === 'node_offline') {
+    return { pref: 'faults', title: copy.nodeOfflineTitle, body: copy.nodeOfflineBody(tankName) };
   }
   if (event.type === 'node_battery_low') {
     return { pref: 'batteryLow', title: copy.batteryTitle, body: copy.batteryBody };
