@@ -59,27 +59,35 @@ async function removeStalePushTargets(targets) {
   );
 }
 
+function chunkArray(items, size) {
+  const chunks = [];
+  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
+  return chunks;
+}
+
 async function verifyExpoReceipts(ticketToTarget) {
   const ids = Object.keys(ticketToTarget);
   if (!ids.length) return;
-  const response = await fetch('https://exp.host/--/api/v2/push/getReceipts', {
-    method: 'POST',
-    headers: expoHeaders(),
-    body: JSON.stringify({ ids }),
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  });
-  if (!response.ok) {
-    console.error(`Expo receipt check returned HTTP ${response.status}`);
-    return;
-  }
-  const result = await response.json();
   const staleTargets = [];
-  for (const [id, receipt] of Object.entries(result.data ?? {})) {
-    if (receipt?.status !== 'error') continue;
-    const errCode = receipt.details?.error ?? 'unknown';
-    console.error('Expo push receipt error', id, errCode, receipt.message ?? '');
-    if (errCode === 'DeviceNotRegistered' && ticketToTarget[id]) {
-      staleTargets.push(ticketToTarget[id]);
+  for (const chunkIds of chunkArray(ids, 1000)) {
+    const response = await fetch('https://exp.host/--/api/v2/push/getReceipts', {
+      method: 'POST',
+      headers: expoHeaders(),
+      body: JSON.stringify({ ids: chunkIds }),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      console.error(`Expo receipt check returned HTTP ${response.status}`);
+      continue;
+    }
+    const result = await response.json();
+    for (const [id, receipt] of Object.entries(result.data ?? {})) {
+      if (receipt?.status !== 'error') continue;
+      const errCode = receipt.details?.error ?? 'unknown';
+      console.error('Expo push receipt error', id, errCode, receipt.message ?? '');
+      if (errCode === 'DeviceNotRegistered' && ticketToTarget[id]) {
+        staleTargets.push(ticketToTarget[id]);
+      }
     }
   }
   await removeStalePushTargets(staleTargets);
@@ -87,26 +95,28 @@ async function verifyExpoReceipts(ticketToTarget) {
 
 async function sendExpoTargets(targets) {
   if (!targets.length) return;
-  const response = await fetch('https://exp.host/--/api/v2/push/send', {
-    method: 'POST',
-    headers: expoHeaders(),
-    body: JSON.stringify(targets.map((t) => t.message)),
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  });
-  if (!response.ok) throw new Error(`Expo Push API returned HTTP ${response.status}`);
-  const result = await response.json();
   const staleTargets = [];
   const ticketToTarget = {};
-  for (const [index, ticket] of (result.data ?? []).entries()) {
-    const target = targets[index];
-    if (ticket?.status === 'ok' && ticket.id && target) {
-      ticketToTarget[ticket.id] = target;
-      continue;
-    }
-    if (ticket?.status === 'error') {
-      const errCode = ticket.details?.error ?? 'unknown';
-      console.error('Expo push ticket error', errCode, ticket.message ?? '');
-      if (errCode === 'DeviceNotRegistered' && target) staleTargets.push(target);
+  for (const chunk of chunkArray(targets, 100)) {
+    const response = await fetch('https://exp.host/--/api/v2/push/send', {
+      method: 'POST',
+      headers: expoHeaders(),
+      body: JSON.stringify(chunk.map((t) => t.message)),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`Expo Push API returned HTTP ${response.status}`);
+    const result = await response.json();
+    for (const [index, ticket] of (result.data ?? []).entries()) {
+      const target = chunk[index];
+      if (ticket?.status === 'ok' && ticket.id && target) {
+        ticketToTarget[ticket.id] = target;
+        continue;
+      }
+      if (ticket?.status === 'error') {
+        const errCode = ticket.details?.error ?? 'unknown';
+        console.error('Expo push ticket error', errCode, ticket.message ?? '');
+        if (errCode === 'DeviceNotRegistered' && target) staleTargets.push(target);
+      }
     }
   }
   await removeStalePushTargets(staleTargets);
@@ -193,13 +203,18 @@ function syncWatchedDevices(deviceIds) {
         console.error('Event notification failed', deviceId, error.message);
       });
     };
-    eventsQuery.on('child_added', listener);
+    const onCancel = (error) => {
+      console.error('Event listener cancelled', deviceId, error?.message || error);
+      watchedDevices.delete(deviceId);
+    };
+    eventsQuery.on('child_added', listener, onCancel);
     watchedDevices.set(deviceId, { ref: eventsQuery, listener });
   }
   for (const [deviceId, entry] of watchedDevices.entries()) {
     if (active.has(deviceId)) continue;
     entry.ref.off('child_added', entry.listener);
     watchedDevices.delete(deviceId);
+    lastLinkLostFaultAt.delete(deviceId);
   }
 }
 
@@ -251,7 +266,7 @@ async function checkOfflineDevices() {
     const markedOffline = new Set(Object.keys(markersSnap.val() ?? {}));
     const validIds = deviceIds.filter((id) => /^[A-Za-z0-9_-]{1,64}$/.test(id));
     for (let start = 0; start < validIds.length; start += 25) {
-      await Promise.all(
+      const results = await Promise.allSettled(
         validIds.slice(start, start + 25).map(async (deviceId) => {
           const updatedAt = (await db.ref(`devices/${deviceId}/state/updatedAt`).once('value')).val();
           const hasMarker = markedOffline.has(deviceId);
@@ -265,6 +280,11 @@ async function checkOfflineDevices() {
           await db.ref(`notificationState/deviceOffline/${deviceId}`).set(true);
         }),
       );
+      for (const item of results) {
+        if (item.status === 'rejected') {
+          console.error('Offline device check failed:', item.reason?.message || item.reason);
+        }
+      }
     }
     await pruneOldEvents(validIds);
   } finally {

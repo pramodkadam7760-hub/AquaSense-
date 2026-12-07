@@ -31,12 +31,10 @@
 #define CLOUD_STATE_MIN_GAP_MS      2000UL   // at most one state write per 2 s
 #define CLOUD_CONFIG_POLL_MS       30000UL
 #define CLOUD_TOKEN_RENEW_MS     3000000UL   // ID tokens last 60 min: sign in again after 50
-#define CLOUD_STREAM_IDLE_MS       90000UL   // Firebase sends a keep-alive every ~30 s
 #define CLOUD_COMMAND_MAX_AGE_MS   30000UL   // spec 6.3: older commands expire
 #define CLOUD_CLEANUP_AGE_MS       60000UL   // answered commands older than 1 min are deleted
 #define CLOUD_RETRY_MIN_MS          3000UL
 #define CLOUD_RETRY_MAX_MS         30000UL
-#define CLOUD_STREAM_MAX_LINE      16384     // bigger stream messages are skipped
 #define CLOUD_MODEL                "AquaSense"
 #define CLOCK_VALID_AFTER          1735689600L   // 2025-01-01: an earlier clock was never set
 #define SCHED_MAX                  8             // same limit as the app
@@ -135,6 +133,7 @@ static QueueHandle_t  cloudEvents = nullptr, cloudCommands = nullptr,
                       cloudLevels = nullptr;
 static volatile bool  cloudPublishWanted = false;    // core 1 -> core 0: send local settings
 static volatile bool  cloudAdminPublishWanted = false; // core 1 -> core 0: send adminConfig
+static volatile uint32_t cloudAdminGen = 0;
 static volatile bool  cloudDirty = false;            // local settings changed, not yet sent
 static volatile bool  cloudDirtySent = false;        // core 0 -> core 1: clear the flash flag
 static volatile bool  cloudConfigSyncNow = false;    // core 0 -> core 0: immediate settings refresh
@@ -289,6 +288,7 @@ void cloudSettingsChanged() {
   prefs.putUChar("cfgDirty", 1);
   cloudDirty = true;
   cloudPublishWanted = true;
+  cloudAdminGen++;
   cloudAdminPublishWanted = true;
 }
 
@@ -520,6 +520,8 @@ void cloudService() {
   }
   if (cloudRebootWanted && cloudRebootAtMs && (int32_t)(millis() - cloudRebootAtMs) >= 0 && !relayOn) {
     cloudRebootWanted = false;
+    prefs.putUChar("filling", 0);
+    prefs.putUChar("fstart", 0);
     LOG("[CLOUD] Restarting controller");
     Serial.flush();
     delay(100);
@@ -553,8 +555,7 @@ void printCloudStatus() {
 //  Core 0 side: the network task
 // ---------------------------------------------------------------------------
 static WiFiClientSecure cloudDbClient;      // REST to the database (connection kept open)
-static WiFiClientSecure cloudAuthClient;    // Firebase Auth (once an hour)
-static WiFiClientSecure cloudStreamClient;  // command stream
+static WiFiClientSecure cloudAuthClient;    // Firebase Auth (once an hour) & OTA binary download
 static String   cloudToken;
 static bool     cloudHaveToken = false;
 static uint32_t cloudTokenAtMs = 0;
@@ -604,7 +605,7 @@ static int cloudRequest(WiFiClientSecure& client, bool keepOpen, const char* met
     if (code == 401) cloudHaveToken = false;
     if (code <= 0 && keepOpen) {
       client.stop();
-      if (reused && attempt == 0) continue;
+      if (reused && attempt == 0 && (strcmp(method, "POST") != 0 || code >= -5)) continue;
     }
     return code;
   }
@@ -956,10 +957,10 @@ static bool cloudAdminSettingsDiffer(const CloudAdminSettings& a, const CloudAdm
 
 static bool cloudPublishAdminSettings() {
   CloudAdminSettings l;
+  uint32_t gen = cloudAdminGen;
   portENTER_CRITICAL(&cloudLock);
   l = cloudLocalAdmin;
   portEXIT_CRITICAL(&cloudLock);
-  cloudAdminPublishWanted = false;
   JsonDocument doc;
   doc["noRiseMin"] = l.noRiseMin;
   doc["noRisePct"] = l.noRisePct;
@@ -973,6 +974,7 @@ static bool cloudPublishAdminSettings() {
   serializeJson(doc, body);
   int code = cloudDb("PUT", "/adminConfig", body);
   if (code <= 0 || code == 401 || code >= 500) { cloudAdminPublishWanted = true; return false; }
+  if (cloudAdminGen == gen) cloudAdminPublishWanted = false;
   if (cloudOkCode(code)) LOG("[CLOUD] Installer settings sent to admin dashboard");
   else LOG("[CLOUD] Admin settings write failed (HTTP %d)", code);
   return true;
@@ -1094,78 +1096,11 @@ static bool cloudServiceSchedules() {
   return cloudFetchSchedules();
 }
 
-// ---- command stream (server-sent events) --------------------------------------------------
-static String   cloudLine, cloudEventName, cloudData;
-static bool     cloudStreamOpen = false, cloudStreamFirst = false, cloudLineTooLong = false;
-static bool     cloudStreamChunked = false;
-static uint32_t cloudChunkRem = 0;
-static uint8_t  cloudChunkState = 0;    // 0 = len line, 1 = payload, 2 = crlf after payload
-static char     cloudChunkLenBuf[12];
-static uint8_t  cloudChunkLenPos = 0;
-static uint32_t cloudStreamByteMs = 0, cloudCmdPollAtMs = 0;
-#define CLOUD_CMD_REST_POLL_MS 4000UL
-static uint32_t cloudStreamRetryAt = 0, cloudStreamBackoff = 0;
+// ---- commands (REST polling) ---------------------------------------------------------------
+static uint32_t cloudCmdPollAtMs = 0;
+#define CLOUD_CMD_REST_POLL_MS 2500UL
 static char     cloudHandled[8][32];
 static uint8_t  cloudHandledNext = 0;
-
-static void cloudStreamClose() {
-  cloudStreamClient.stop();
-  cloudStreamOpen = false;
-}
-
-static bool cloudStreamConnect() {
-  String host = cloudProject->dbHost;
-  String path = String("/devices/") + cloudDeviceId + "/commands.json?auth=" + cloudToken;
-  for (int hop = 0; hop < 3; hop++) {
-    cloudStreamClient.stop();
-    cloudStreamClient.setConnectionTimeout(4500);
-    cloudStreamClient.setHandshakeTimeout(5);
-    cloudStreamClient.setTimeout(4000);   // bound readStringUntil() header reads
-    if (!cloudStreamClient.connect(host.c_str(), 443, 4500)) return false;
-    cloudStreamClient.printf("GET %s HTTP/1.1\r\nHost: %s\r\nAccept: text/event-stream\r\n"
-                             "Cache-Control: no-cache\r\n\r\n", path.c_str(), host.c_str());
-    String status = cloudStreamClient.readStringUntil('\n');
-    int code = status.length() > 12 ? status.substring(9, 12).toInt() : 0;
-    String location;
-    bool chunked = false;
-    for (;;) {                          // headers
-      String h = cloudStreamClient.readStringUntil('\n');
-      h.trim();
-      if (!h.length()) break;
-      if (h.startsWith("Location:") || h.startsWith("location:")) location = h.substring(9);
-      String lower = h;
-      lower.toLowerCase();
-      if (lower.startsWith("transfer-encoding:") && lower.indexOf("chunked") >= 0) chunked = true;
-      if (!cloudStreamClient.connected() && !cloudStreamClient.available()) break;
-    }
-    if (code == 200) {
-      cloudStreamOpen = true;
-      cloudStreamFirst = true;
-      cloudStreamChunked = chunked;
-      cloudChunkRem = 0;
-      cloudChunkState = 0;
-      cloudChunkLenPos = 0;
-      cloudStreamByteMs = millis();
-      cloudLine = cloudEventName = cloudData = "";
-      cloudLine.reserve(256);
-      cloudLineTooLong = false;
-      return true;
-    }
-    if ((code == 307 || code == 302) && location.length()) {   // Firebase may move the stream
-      location.trim();
-      int start = location.indexOf("://");
-      int slash = location.indexOf('/', start + 3);
-      if (start < 0 || slash < 0) return false;
-      host = location.substring(start + 3, slash);
-      path = location.substring(slash);
-      continue;
-    }
-    if (code == 401) cloudHaveToken = false;
-    LOG("[CLOUD] Command stream refused (HTTP %d)", code);
-    return false;
-  }
-  return false;
-}
 
 static bool cloudAlreadyHandled(const char* id) {
   for (auto& h : cloudHandled) if (!strcmp(h, id)) return true;
@@ -1224,120 +1159,7 @@ static bool cloudExamine(const char* id, JsonVariantConst cmd, bool tidy) {
   return true;
 }
 
-static bool cloudStreamMessage() {
-  if (cloudEventName == "keep-alive") return true;
-  if (cloudEventName == "cancel" || cloudEventName == "auth_revoked") {
-    if (cloudEventName == "auth_revoked") cloudHaveToken = false;
-    cloudStreamClose();
-    return true;
-  }
-  if (cloudEventName != "put" && cloudEventName != "patch") return true;
-  JsonDocument doc;
-  if (deserializeJson(doc, cloudData)) return true;
-  const char* path = doc["path"] | "/";
-  JsonVariantConst data = doc["data"];
-  bool tidy = cloudStreamFirst;
-  cloudStreamFirst = false;
-  if (!strcmp(path, "/")) {
-    if (!data.is<JsonObjectConst>()) return true;
-    bool didTidy = false;
-    for (JsonPairConst kv : data.as<JsonObjectConst>()) {
-      bool allowTidy = tidy && cloudEventName == "put" && !didTidy;
-      const char* st = kv.value()["status"] | "";
-      int64_t at = kv.value()["at"] | (int64_t)0;
-      if (allowTidy && strcmp(st, "pending") != 0 && cloudHaveTime && at > 0 &&
-          cloudNow() - at > (int64_t)CLOUD_CLEANUP_AGE_MS) {
-        didTidy = true;
-      }
-      if (!cloudExamine(kv.key().c_str(), kv.value(), allowTidy)) return false;
-      if (!cloudFlushUrgentState()) return false;
-    }
-    return true;
-  }
-  if (strchr(path + 1, '/')) return true;       // a single field changed: nothing new to run
-  return cloudExamine(path + 1, data, false);
-}
-
-// A failed stream never stops the state / events / settings sync: it retries on its own timer.
-static bool cloudServiceStream() {
-  if (!cloudStreamOpen) {
-    if ((int32_t)(millis() - cloudStreamRetryAt) < 0) return true;
-    if (!cloudStreamConnect()) {
-      cloudStreamClient.stop();
-      cloudStreamBackoff = cloudStreamBackoff ? min(cloudStreamBackoff * 2, (uint32_t)120000) : 5000;
-      cloudStreamRetryAt = millis() + cloudStreamBackoff;
-      LOG("[CLOUD] Command stream retry in %lu s", (unsigned long)(cloudStreamBackoff / 1000));
-      return true;
-    }
-    cloudStreamBackoff = 0;
-    LOG("[CLOUD] Command stream open - app commands arrive live");
-  }
-  if (!cloudStreamClient.connected()) { cloudStreamClose(); return true; }   // reopen next round
-  auto feedSseChar = [&](char ch) -> int {
-    if (ch == '\r') return 1;
-    if (ch != '\n') {
-      if (cloudLine.length() < CLOUD_STREAM_MAX_LINE) cloudLine += ch;
-      else cloudLineTooLong = true;
-      return 1;
-    }
-    if (cloudLine.length() == 0) {              // blank line: the message is complete
-      bool ok = cloudStreamMessage();
-      cloudEventName = cloudData = "";
-      cloudLine = "";
-      cloudLineTooLong = false;
-      if (!ok) return -1;
-      if (!cloudStreamOpen) return 0;
-      return 1;
-    } else if (cloudLine.startsWith("event:")) {
-      cloudEventName = cloudLine.substring(6);
-      cloudEventName.trim();
-    } else if (cloudLine.startsWith("data:")) {
-      if (cloudLineTooLong) LOG("[CLOUD] Stream message too large - skipped");
-      else cloudData = cloudLine.substring(5);
-    }
-    cloudLine = "";
-    cloudLineTooLong = false;
-    return 1;
-  };
-  int budget = 2048;
-  while (budget-- > 0 && cloudStreamClient.available()) {
-    char ch = (char)cloudStreamClient.read();
-    cloudStreamByteMs = millis();
-    if (cloudStreamChunked) {
-      if (cloudChunkState == 0) {
-        if (ch == '\r') continue;
-        if (ch == '\n') {
-          cloudChunkLenBuf[cloudChunkLenPos] = '\0';
-          cloudChunkLenPos = 0;
-          if (!cloudChunkLenBuf[0]) continue;
-          cloudChunkRem = (uint32_t)strtoul(cloudChunkLenBuf, nullptr, 16);
-          if (cloudChunkRem == 0) { cloudStreamClose(); return true; }
-          cloudChunkState = 1;
-        } else if (cloudChunkLenPos + 1 < sizeof(cloudChunkLenBuf) && ch != ';') {
-          cloudChunkLenBuf[cloudChunkLenPos++] = ch;
-        }
-        continue;
-      }
-      if (cloudChunkState == 2) {
-        if (ch == '\n') cloudChunkState = 0;
-        continue;
-      }
-      if (cloudChunkRem > 0) cloudChunkRem--;
-      if (cloudChunkRem == 0) cloudChunkState = 2;
-    }
-    int r = feedSseChar(ch);
-    if (r < 0) return false;
-    if (r == 0) return true;
-  }
-  if (millis() - cloudStreamByteMs > CLOUD_STREAM_IDLE_MS) {
-    LOG("[CLOUD] Command stream silent - reconnecting");
-    cloudStreamClose();
-  }
-  return true;
-}
-
-// Unconditional 4 s REST poll keeps commands working within ~4 s even when the SSE stream misses
-// push events or only delivers keep-alives, and keeps the cloudDb keep-alive TLS socket warm.
+// ---- the task -----------------------------------------------------------------------------
 static bool cloudServiceCommandsRest() {
   if (cloudCmdPollAtMs && millis() - cloudCmdPollAtMs < CLOUD_CMD_REST_POLL_MS) return true;
   cloudCmdPollAtMs = millis();
@@ -1367,7 +1189,6 @@ static bool cloudServiceCommandsRest() {
 // ---- the task -----------------------------------------------------------------------------
 static bool cloudStep() {
   if (!cloudHaveToken || millis() - cloudTokenAtMs >= CLOUD_TOKEN_RENEW_MS) {
-    cloudStreamClose();
     cloudDbClient.stop();
     if (!cloudSignIn()) return false;
   }
@@ -1395,7 +1216,6 @@ static bool cloudStep() {
   if (!cloudServiceAnswers()) return false;
   if (!cloudServiceEvents()) return false;
   if (!cloudServiceState()) return false;
-  if (!cloudServiceStream()) return false;
   if (!cloudServiceCommandsRest()) return false;
   if (!cloudServiceAnswers()) return false;
   if (!cloudServiceLevels()) return false;
@@ -1431,16 +1251,12 @@ static void cloudTask(void*) {
   cloudAuthClient.setConnectionTimeout(4500);
   cloudAuthClient.setTimeout(4500);
   cloudAuthClient.setHandshakeTimeout(5);
-  cloudStreamClient.setCACertBundle(x509_crt_bundle_start, bundleSize);
-  cloudStreamClient.setConnectionTimeout(4500);
-  cloudStreamClient.setTimeout(4000);
-  cloudStreamClient.setHandshakeTimeout(5);
   uint32_t retryAt = 0, lastAttemptAt = 0, backoff = CLOUD_RETRY_MIN_MS;
   bool wasConnected = false;
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(20));
     if (WiFi.status() != WL_CONNECTED) {
-      if (wasConnected) { cloudStreamClose(); cloudDbClient.stop(); wasConnected = false; }
+      if (wasConnected) { cloudDbClient.stop(); wasConnected = false; }
       retryAt = 0;
       backoff = CLOUD_RETRY_MIN_MS;
       cloudStatusText = "waiting for home Wi-Fi";
@@ -1460,7 +1276,6 @@ static void cloudTask(void*) {
       cloudEverConnected = true;
       backoff = CLOUD_RETRY_MIN_MS;
     } else {
-      cloudStreamClose();
       cloudDbClient.stop();
       if (!cloudSignInProblem) cloudStatusText = "Firebase error, retrying";
       LOG("[CLOUD] Offline from Firebase - retrying in %lu s", (unsigned long)(backoff / 1000));
@@ -1474,7 +1289,7 @@ static void cloudTask(void*) {
 // From setup(): queues always (so events can be recorded), the task only once provisioned.
 void cloudBegin() {
   cloudEvents      = xQueueCreate(24, sizeof(CloudEvent));
-  cloudCommands    = xQueueCreate(4, sizeof(CloudCommand));
+  cloudCommands    = xQueueCreate(8, sizeof(CloudCommand));
   cloudAnswers     = xQueueCreate(8, sizeof(CloudAnswer));
   cloudAppSettings = xQueueCreate(1, sizeof(CloudSettings));
   cloudAdminSettings = xQueueCreate(1, sizeof(CloudAdminSettings));

@@ -36,6 +36,7 @@ interface AppState {
   setThemePref: (p: ThemePref) => void;
   setLanguage: (l: LanguagePref) => void;
   setNotificationPref: (k: keyof NotificationPrefs, v: boolean) => void;
+  resetAccountState: () => void;
 }
 
 export const useAppStore = create<AppState>()(
@@ -55,6 +56,12 @@ export const useAppStore = create<AppState>()(
       setLanguage: (language) => set({ language }),
       setNotificationPref: (k, v) =>
         set((s) => ({ notificationPrefs: { ...s.notificationPrefs, [k]: v } })),
+      resetAccountState: () =>
+        set({
+          selectedDeviceId: null,
+          notificationPrefs: DEFAULT_NOTIFICATION_PREFS,
+          pendingJoin: null,
+        }),
     }),
     {
       name: 'aquasense.app',

@@ -269,6 +269,12 @@
             "reason": {
               ".validate": "auth.uid === 'device_' + $deviceId && newData.isString() && newData.val().length <= 40"
             },
+            "minutes": {
+              ".validate": "newData.parent().child('cmd').val() === 'watch' && newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 60"
+            },
+            "nodeId": {
+              ".validate": "newData.parent().child('cmd').val() === 'pair_id' && newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 16777215"
+            },
             "$other": {
               ".validate": false
             }

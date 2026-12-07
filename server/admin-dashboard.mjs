@@ -132,6 +132,7 @@ function fleetStatus(deviceId, state, now = Date.now()) {
     online: updatedAt > 0 && now - updatedAt <= OFFLINE_AFTER_MS,
     updatedAt,
     levelPct: Number.isFinite(state?.levelPct) ? state.levelPct : null,
+    distanceCm: Number.isFinite(state?.distanceCm) ? state.distanceCm : null,
     nodeOnline: state?.nodeOnline === true,
     nodeBattMv: Number(state?.nodeBattMv) || null,
     nodeRssi: Number.isFinite(state?.nodeRssi) ? state.nodeRssi : null,
@@ -275,6 +276,7 @@ async function loadDevices() {
         online,
         updatedAt,
         levelPct: Number.isFinite(state.levelPct) ? state.levelPct : null,
+        distanceCm: Number.isFinite(state.distanceCm) ? state.distanceCm : null,
         nodeOnline: state.nodeOnline === true,
         nodeBattMv: battMv || null,
         nodeRssi,
@@ -317,9 +319,37 @@ function expoHeaders() {
   return headers;
 }
 
+async function verifyAppPushReceipts(ticketToTarget) {
+  const ids = Object.keys(ticketToTarget);
+  if (!ids.length) return;
+  for (let i = 0; i < ids.length; i += 1000) {
+    const response = await fetch('https://exp.host/--/api/v2/push/getReceipts', {
+      method: 'POST',
+      headers: expoHeaders(),
+      body: JSON.stringify({ ids: ids.slice(i, i + 1000) }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) continue;
+    const result = await response.json();
+    const staleDeletes = [];
+    for (const [id, receipt] of Object.entries(result.data ?? {})) {
+      if (receipt?.status === 'error' && receipt.details?.error === 'DeviceNotRegistered') {
+        const target = ticketToTarget[id];
+        if (target?.uid && target?.tokenKey) {
+          staleDeletes.push(
+            db.ref(`users/${target.uid}/pushTokens/${target.tokenKey}`).remove().catch(() => undefined),
+          );
+        }
+      }
+    }
+    if (staleDeletes.length) await Promise.all(staleDeletes);
+  }
+}
+
 async function sendAppUpdatePushes(targets) {
   let notifiedPhones = 0;
   const staleDeletes = [];
+  const ticketToTarget = {};
   for (let i = 0; i < targets.length; i += 100) {
     const chunk = targets.slice(i, i + 100);
     const response = await fetch('https://exp.host/--/api/v2/push/send', {
@@ -334,6 +364,7 @@ async function sendAppUpdatePushes(targets) {
       const target = chunk[index];
       if (ticket?.status === 'ok') {
         notifiedPhones += 1;
+        if (ticket.id && target) ticketToTarget[ticket.id] = target;
       } else if (ticket?.details?.error === 'DeviceNotRegistered' && target?.uid && target?.tokenKey) {
         staleDeletes.push(
           db.ref(`users/${target.uid}/pushTokens/${target.tokenKey}`).remove().catch(() => undefined),
@@ -342,6 +373,11 @@ async function sendAppUpdatePushes(targets) {
     }
   }
   if (staleDeletes.length) await Promise.all(staleDeletes);
+  if (Object.keys(ticketToTarget).length > 0) {
+    setTimeout(() => {
+      void verifyAppPushReceipts(ticketToTarget).catch(() => undefined);
+    }, 15_000);
+  }
   return notifiedPhones;
 }
 
@@ -500,10 +536,15 @@ const server = createServer(async (req, res) => {
         return;
       }
       const body = await readJson(req);
-      const [maxRunSnap, stateSnap] = await Promise.all([
+      const [maxRunSnap, stateSnap, retiredSnap] = await Promise.all([
         db.ref(`devices/${deviceId}/config/maxRunMin`).get(),
         db.ref(`devices/${deviceId}/state/fw`).get(),
+        db.ref(`retiredControllers/${deviceId}`).get(),
       ]);
+      if (retiredSnap.exists()) {
+        json(res, 409, { error: 'Controller has been retired.' });
+        return;
+      }
       const maxRunRaw = maxRunSnap.val() == null ? null : Number(maxRunSnap.val());
       const parsed = validateAdminSettingsPayload(body, Number.isFinite(maxRunRaw) ? maxRunRaw : null);
       if (!parsed.ok) {
@@ -541,6 +582,11 @@ const server = createServer(async (req, res) => {
       const [, deviceId] = commandMatch;
       if (!validControllerId(deviceId)) {
         json(res, 400, { error: 'Invalid controller ID.' });
+        return;
+      }
+      const retiredSnap = await db.ref(`retiredControllers/${deviceId}`).get();
+      if (retiredSnap.exists()) {
+        json(res, 409, { error: 'Controller has been retired.' });
         return;
       }
       const body = await readJson(req);
@@ -591,14 +637,20 @@ const server = createServer(async (req, res) => {
         return;
       }
       const initialOtaAt = Number(initialStateSnap?.val()?.updatedAt) || 0;
+      const initialOtaStatus = String(initialStateSnap?.val()?.ota?.status || '');
       const otaRef = cmd === 'update_firmware' ? db.ref(`devices/${deviceId}/state`) : null;
 
       const cmdRef = db.ref(`devices/${deviceId}/commands`).push();
       const timeoutMs = cmd === 'update_firmware' ? 25_000 : 10_000;
       const result = await new Promise((resolve) => {
         let settled = false;
+        let sawActiveOta = false;
+        let cmdWritten = false;
         const onResClose = () => {
-          if (!res.writableFinished) finish({ status: 'closed', reason: null });
+          if (!res.writableFinished) {
+            if (cmdWritten && !settled) void cmdRef.remove().catch(() => undefined);
+            finish({ status: 'closed', reason: null });
+          }
         };
         const finish = (outcome) => {
           if (settled) return;
@@ -626,13 +678,18 @@ const server = createServer(async (req, res) => {
           const fwChanged = !!(initialFw && fw && fw !== initialFw);
           if (updatedAt <= initialOtaAt && !fwChanged) return;
           const otaStatus = String(st.ota?.status || '');
+          if (otaStatus === 'downloading' || otaStatus === 'installing' || otaStatus === 'restarting') {
+            sawActiveOta = true;
+          }
           if (otaStatus === 'failed') {
-            finish({ status: 'rejected', reason: st.ota?.error || 'ota_failed' });
+            if (sawActiveOta || initialOtaStatus !== 'failed') {
+              finish({ status: 'rejected', reason: st.ota?.error || 'ota_failed' });
+            }
           } else if (
             otaStatus === 'downloading' ||
             otaStatus === 'installing' ||
             otaStatus === 'restarting' ||
-            otaStatus === 'up_to_date' ||
+            (otaStatus === 'up_to_date' && (sawActiveOta || initialOtaStatus !== 'up_to_date')) ||
             fwChanged
           ) {
             finish({ status: 'done', reason: otaStatus === 'up_to_date' ? 'up_to_date' : 'ota_started' });
@@ -645,7 +702,9 @@ const server = createServer(async (req, res) => {
         cmdRef.on('value', onVal, () => finish({ status: 'timeout', reason: null }));
         if (otaRef) otaRef.on('value', onOtaState, () => undefined);
         res.on('close', onResClose);
-        void cmdRef.set(payload).catch(() => finish({ status: 'error', reason: 'write_failed' }));
+        void cmdRef.set(payload)
+          .then(() => { cmdWritten = true; })
+          .catch(() => finish({ status: 'error', reason: 'write_failed' }));
       });
       if (result.status === 'closed') return;
       json(res, 200, { commandId: cmdRef.key, ...result });

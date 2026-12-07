@@ -26,7 +26,7 @@ export function MotorButton({
   now?: number;
 }) {
   const { t } = useTranslation();
-  const { send, pending } = useCommand(deviceId);
+  const { send, pending } = useCommand(deviceId, config?.minOffSec);
   const [confirm, setConfirm] = useState<CommandName | null>(null);
   const isResting = state?.mode === 'RESTING' && state.restEndsAt != null;
   const localNow = useNow(externalNow == null && isResting ? 1000 : 15_000);
@@ -53,6 +53,8 @@ export function MotorButton({
       const key =
         cmd === 'motor_on' ? 'toastStarted' : cmd === 'motor_off' ? 'toastStopped' : 'toastReset';
       showToast(t(`home.${key}`), 'success');
+    } else if (r.errorCode) {
+      showToast(t(`errors.${r.errorCode}`), 'error');
     } else if (r.status === 'rejected') {
       showToast(t('home.toastRejected', { reason: t(`reason.${r.reason ?? 'unknown'}`) }), 'error');
     } else {

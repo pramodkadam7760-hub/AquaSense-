@@ -12,6 +12,20 @@ const FOREGROUND_CHECK_COOLDOWN_MS = 120_000;
 
 let checkInFlight = false;
 let lastCheckedAt = 0;
+let setupFlowCount = 0;
+let pendingReload = false;
+
+export function enterSetupFlow(): void {
+  setupFlowCount += 1;
+}
+
+export function leaveSetupFlow(): void {
+  setupFlowCount = Math.max(0, setupFlowCount - 1);
+  if (setupFlowCount === 0 && pendingReload) {
+    pendingReload = false;
+    void Updates.reloadAsync().catch(() => undefined);
+  }
+}
 
 function supportsLiveAppSync(): boolean {
   return !USE_MOCK && (Platform.OS === 'android' || Platform.OS === 'ios');
@@ -71,7 +85,10 @@ export async function syncAppVersion(uid: string): Promise<void> {
 export type AppUpdateOutcome = 'updated' | 'latest' | 'unavailable' | 'busy' | 'failed';
 
 /** Check EAS Updates and immediately reload into a newer OTA bundle when available. */
-export async function checkAndApplyAppUpdate(force = false): Promise<AppUpdateOutcome> {
+export async function checkAndApplyAppUpdate(
+  force = false,
+  onProgress?: (phase: 'checking' | 'downloading') => void,
+): Promise<AppUpdateOutcome> {
   if (checkInFlight) return 'busy';
   if (!Updates.isEnabled || __DEV__) return 'unavailable';
   const now = Date.now();
@@ -80,9 +97,16 @@ export async function checkAndApplyAppUpdate(force = false): Promise<AppUpdateOu
   checkInFlight = true;
   lastCheckedAt = now;
   try {
+    onProgress?.('checking');
     const check = await Updates.checkForUpdateAsync();
     if (!check.isAvailable) return 'latest';
-    await Updates.fetchUpdateAsync();
+    onProgress?.('downloading');
+    const fetched = await Updates.fetchUpdateAsync();
+    if (!fetched.isNew && !fetched.isRollBackToEmbedded) return 'latest';
+    if (setupFlowCount > 0) {
+      pendingReload = true;
+      return 'updated';
+    }
     await Updates.reloadAsync();
     return 'updated';
   } catch {
@@ -109,8 +133,10 @@ export function subscribeAppReleaseSignals(): () => void {
         .then(async (raw) => {
           const seenAt = raw ? Number(raw) || 0 : 0;
           if (requestedAt <= seenAt) return;
-          await AsyncStorage.setItem(RELEASE_SEEN_KEY, String(requestedAt)).catch(() => undefined);
-          await checkAndApplyAppUpdate(true);
+          const outcome = await checkAndApplyAppUpdate(true);
+          if (outcome === 'updated' || outcome === 'latest' || outcome === 'unavailable') {
+            await AsyncStorage.setItem(RELEASE_SEEN_KEY, String(requestedAt)).catch(() => undefined);
+          }
         })
         .catch(() => undefined);
     },

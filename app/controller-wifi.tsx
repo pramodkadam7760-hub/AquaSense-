@@ -14,6 +14,8 @@ import { GlassCard } from '@/components/liquid/GlassCard';
 import { AppButton, FieldMessage, Muted, Row, TextField } from '@/components/ui';
 import { useDeviceState } from '@/hooks/useDeviceState';
 import { DEVICE_ID_RE } from '@/lib/validation';
+import { USE_MOCK } from '@/services';
+import { enterSetupFlow, leaveSetupFlow } from '@/services/appUpdates';
 import {
   ControllerWifiFailure,
   HOTSPOT_KEY_RE,
@@ -68,17 +70,18 @@ export default function ControllerWifiScreen() {
   }, [deviceId]);
 
   // Never leave the phone stuck on the controller's hotspot (no internet there)
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    enterSetupFlow();
+    return () => {
       mounted.current = false;
+      leaveSetupFlow();
       if (joined.current) void leaveHotspot();
-    },
-    [],
-  );
+    };
+  }, []);
 
   // After the controller has the home Wi-Fi: wait for its first report through the internet
   const { state } = useDeviceState(deviceId);
-  const freshByClock = state != null && state.updatedAt >= doneAt - 90_000;
+  const freshByClock = state != null && state.updatedAt >= doneAt - 5_000;
   const freshByBaseline = state != null && baselineAt !== null && state.updatedAt > baselineAt;
   const online = phase === 'done' && (freshByClock || freshByBaseline);
 
@@ -91,11 +94,14 @@ export default function ControllerWifiScreen() {
     setScanning(true);
     setError(null);
     try {
-      setNetworks(await controllerApi.scan(k));
+      const found = await controllerApi.scan(k);
+      if (!mounted.current) return;
+      setNetworks(found);
     } catch (e) {
+      if (!mounted.current) return;
       fail(e);
     } finally {
-      setScanning(false);
+      if (mounted.current) setScanning(false);
     }
   };
 
@@ -155,6 +161,7 @@ export default function ControllerWifiScreen() {
     setPhase('testing');
     try {
       const result = await controllerApi.connectHome(key, name, secure ? password : '');
+      if (!mounted.current) return;
       if (result !== 'connected') {
         setPhase('password');
         setError(t('ctrlWifi.err.test_failed', { name }));
@@ -163,9 +170,22 @@ export default function ControllerWifiScreen() {
       await controllerApi.finish(key).catch(() => undefined); // closes the setup hotspot
       await leaveHotspot();
       joined.current = false;
-      setDoneAt(Date.now() - 5_000);
+      if (!USE_MOCK) {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { goOnline } = require('@react-native-firebase/database') as typeof import('@react-native-firebase/database');
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { firebase } = require('@/services/firebase') as typeof import('@/services/firebase');
+          goOnline(firebase.db);
+        } catch {
+          // ignore if Firebase isn't initialized in this mode
+        }
+      }
+      if (!mounted.current) return;
+      setDoneAt(Date.now());
       setPhase('done');
     } catch (e) {
+      if (!mounted.current) return;
       setPhase('password');
       fail(e);
     }

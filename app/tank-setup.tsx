@@ -30,6 +30,7 @@ import {
 } from '@/lib/setupGeometry';
 import { DEVICE_ID_RE, maxRunForFill, validateTankSetup } from '@/lib/validation';
 import { ServiceError, errorCode } from '@/services';
+import { enterSetupFlow, leaveSetupFlow } from '@/services/appUpdates';
 import { useTheme } from '@/theme';
 import type { TankSetup } from '@/types/aquasense';
 
@@ -145,24 +146,31 @@ export default function TankSetupScreen() {
   const estimate = reading != null ? Math.round(levelFromDistance(reading, full, empty)) : null;
 
   // ---- navigation ------------------------------------------------------------------------
+  useEffect(() => {
+    enterSetupFlow();
+    return () => leaveSetupFlow();
+  }, []);
   const index = step === 'done' ? STEPS.length : STEPS.indexOf(step);
-  const go = (s: Step) => {
+  const go = (s: Step, nextEmptyCm?: number) => {
     setError(null);
     setFailure(null);
+    let effEmpty = nextEmptyCm ?? empty;
     // First time on the empty step: start the mark at the live water (or 150 cm)
     if (s === 'empty' && emptyCm == null) {
       // Outlet pipes sit near the bottom: start deep (150 cm, or below the water if it is lower)
       const start = clampEmptyCm(Math.max(150, reading != null ? reading + 20 : 0));
       setEmptyCm(start);
+      effEmpty = start;
       setScaleCm(diagramScaleCm(start, reading));
     }
-    if (s === 'full' && fullCm == null) setFullCm(clampFullCm(Math.round(empty * 0.2), empty));
-    if (s === 'full' || s === 'review') setScaleCm(diagramScaleCm(empty, reading));
+    if (s === 'full' && fullCm == null) setFullCm(clampFullCm(Math.round(effEmpty * 0.2), effEmpty));
+    if (s === 'full' || s === 'review') setScaleCm(diagramScaleCm(effEmpty, reading));
     setStep(s);
   };
   const back = () => {
-    flushCmRef.current?.();
-    go(STEPS[Math.max(0, index - 1)] ?? 'sensor');
+    const flushed = flushCmRef.current?.();
+    const effEmpty = step === 'empty' && flushed != null ? clampEmptyCm(flushed) : empty;
+    go(STEPS[Math.max(0, index - 1)] ?? 'sensor', effEmpty);
   };
   const next = () => {
     const flushed = flushCmRef.current?.();
@@ -171,7 +179,7 @@ export default function TankSetupScreen() {
       setError(t('setup.readingBeyondEmpty'));
       return;
     }
-    go(STEPS[Math.min(STEPS.length - 1, index + 1)] ?? 'review');
+    go(STEPS[Math.min(STEPS.length - 1, index + 1)] ?? 'review', effectiveEmpty);
   };
 
   // Dragging to the bottom of the picture makes it deeper

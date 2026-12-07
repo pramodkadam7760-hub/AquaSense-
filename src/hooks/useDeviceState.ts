@@ -46,6 +46,7 @@ export function markCommandDoneOptimistic(
   cmd: CommandName,
   baseUpdatedAt: number,
   now = Date.now(),
+  restSec = 60,
 ): void {
   if (cmd !== 'motor_on' && cmd !== 'motor_off' && cmd !== 'reset_fault') return;
   if ((latestUpdatedAt.get(deviceId) ?? 0) > baseUpdatedAt) return;
@@ -54,7 +55,12 @@ export function markCommandDoneOptimistic(
     cmd === 'motor_on'
       ? { motorOn: true, mode: 'RUNNING', motorStartedAt: now, restEndsAt: null }
       : cmd === 'motor_off'
-        ? { motorOn: false, mode: 'RESTING', motorStartedAt: null }
+        ? {
+            motorOn: false,
+            mode: 'RESTING',
+            motorStartedAt: null,
+            restEndsAt: now + Math.max(0, restSec) * 1000,
+          }
         : { fault: 'none', mode: 'IDLE' };
 
   const prev = optimisticByDevice.get(deviceId);

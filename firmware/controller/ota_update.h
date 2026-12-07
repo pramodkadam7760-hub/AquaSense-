@@ -186,8 +186,7 @@ static void otaInstall() {
   LOG("[OTA] Downloading firmware %s (%lu bytes)", r.version, (unsigned long)r.size);
   cloudServiceAnswers();                                   // send any pending "done" reply first
   cloudServiceState();                                     // the app shows "Downloading"
-  // Close background Firebase TLS sessions so only 1 TLS socket uses DRAM during download.
-  cloudStreamClose();
+  // Close background Firebase TLS session so only 1 TLS socket uses DRAM during download.
   cloudDbClient.stop();
 
   auto setAuthTimeouts = [](uint32_t ms, unsigned long hsSec) {
@@ -222,7 +221,6 @@ static void otaInstall() {
     Update.abort(); otaFail("download"); return;
   }
   otaStatus = "installing";
-  cloudServiceState();
   if (!Update.end(true)) {
     otaFail(Update.getError() == UPDATE_ERROR_MD5 ? "verify" : "install");
     return;

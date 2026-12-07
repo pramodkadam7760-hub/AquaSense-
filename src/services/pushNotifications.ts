@@ -12,7 +12,7 @@ import { USE_MOCK } from './index';
 const REGISTRATION_KEY = 'aquasense.push.registration.v1';
 const LOCALE_SYNC_KEY = 'aquasense.push.locale.v1';
 const PROMPTED_KEY = 'aquasense.push.prompted.v1';
-const TOKEN_REFRESH_MS = 7 * 24 * 3600_000;
+let syncedLaunchKey: string | null = null;
 
 interface LocalRegistration {
   uid: string;
@@ -107,13 +107,13 @@ export async function enablePushNotifications(
   if (!projectId) throw new Error('Expo project ID is missing from app config.');
   const token = (await notifications.getExpoPushTokenAsync({ projectId })).data;
   const tokenKey = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, token);
+  const launchKey = `${uid}:${tokenKey}`;
   const previous = await getLocalRegistration();
   if (
     options.skipIfRecent &&
+    syncedLaunchKey === launchKey &&
     previous?.uid === uid &&
-    previous.tokenKey === tokenKey &&
-    typeof previous.syncedAt === 'number' &&
-    Date.now() - previous.syncedAt < TOKEN_REFRESH_MS
+    previous.tokenKey === tokenKey
   ) {
     return 'enabled';
   }
@@ -129,6 +129,7 @@ export async function enablePushNotifications(
     platform: Platform.OS,
     updatedAt: syncedAt,
   });
+  syncedLaunchKey = launchKey;
   await AsyncStorage.setItem(REGISTRATION_KEY, JSON.stringify({ uid, tokenKey, syncedAt }));
   return 'enabled';
 }
@@ -182,13 +183,19 @@ export async function ensurePushNotificationsPrompted(uid: string): Promise<void
 /** Remove this app installation's token after sign-out without blocking offline logouts. */
 export async function unregisterPushNotifications(): Promise<void> {
   const registration = await getLocalRegistration();
-  await AsyncStorage.removeItem(REGISTRATION_KEY).catch(() => undefined);
+  syncedLaunchKey = null;
   await AsyncStorage.removeItem(LOCALE_SYNC_KEY).catch(() => undefined);
+  let removed = !registration || USE_MOCK || Platform.OS === 'web';
   if (registration && !USE_MOCK && Platform.OS !== 'web') {
-    await Promise.race([
-      removeRegistration(registration).catch(() => undefined),
-      new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+    removed = await Promise.race([
+      removeRegistration(registration)
+        .then(() => true)
+        .catch(() => false),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3000)),
     ]);
+  }
+  if (removed) {
+    await AsyncStorage.removeItem(REGISTRATION_KEY).catch(() => undefined);
   }
 }
 

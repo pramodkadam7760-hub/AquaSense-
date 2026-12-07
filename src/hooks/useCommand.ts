@@ -1,11 +1,15 @@
 import { useCallback, useState } from 'react';
 
+import { DEFAULT_CONFIG } from '@/lib/defaults';
 import { deviceService } from '@/services';
 import type { CommandName, CommandResult } from '@/types/aquasense';
 import { getLatestStateUpdatedAt, markCommandDoneOptimistic } from './useDeviceState';
 
 /** Sends a command and waits for the controller's answer (done / rejected / timeout). */
-export function useCommand(deviceId: string | null): {
+export function useCommand(
+  deviceId: string | null,
+  minOffSec = DEFAULT_CONFIG.minOffSec,
+): {
   send: (cmd: CommandName) => Promise<CommandResult>;
   pending: CommandName | null;
 } {
@@ -18,7 +22,7 @@ export function useCommand(deviceId: string | null): {
       try {
         const result = await deviceService.sendCommand(deviceId, cmd);
         if (result.status === 'done') {
-          markCommandDoneOptimistic(deviceId, cmd, baseUpdatedAt);
+          markCommandDoneOptimistic(deviceId, cmd, baseUpdatedAt, Date.now(), minOffSec);
         }
         return result;
       } catch {
@@ -27,7 +31,7 @@ export function useCommand(deviceId: string | null): {
         setPending(null);
       }
     },
-    [deviceId],
+    [deviceId, minOffSec],
   );
   return { send, pending };
 }

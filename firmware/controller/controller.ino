@@ -100,7 +100,7 @@
 // ============================================================================
 //  FIXED PRODUCT CONSTANTS
 // ============================================================================
-#define FW_VERSION              "1.9.11"
+#define FW_VERSION              "1.9.12"
 #define SENSOR_BLIND_ZONE_CM    20.0f     // AJ-SR04M cannot see closer than this
 #define START_CONFIRM_COUNT     2         // consecutive low readings before start
 #define STOP_CONFIRM_COUNT      2         // consecutive full readings before stop
@@ -111,8 +111,11 @@
 #define RADIO_HEALTH_MS         2000UL
 #define STATUS_PRINT_MS         30000UL
 #define WDT_TIMEOUT_S           8
+#define REG_OP_MODE             0x01
+#define MODE_RX_CONTINUOUS_LORA 0x85
 #define REG_SYNC_WORD           0x39
 #define REG_IRQ_FLAGS           0x12
+#define IRQ_RX_DONE_MASK        0x40
 #define IRQ_TX_DONE_MASK        0x08
 #define EVENT_LOG_SIZE          30
 #define PAIRING_WINDOW_SEC      180       // "pair" listens this long
@@ -508,12 +511,12 @@ void enterState(State s) {
 
 void startMotor(const char* why) {
   pendingStart = false;
+  prefs.putUChar("filling", 1);         // persist before energizing relay (brownout-loop guard)
+  prefs.putUChar("fstart", 1);          // cleared once the fill has run STABLE_RUN_SEC
   relayWrite(true);
   motorStartMs = millis();
   motorStarts++;
   lowCount = fullCount = badCount = 0;
-  prefs.putUChar("filling", 1);         // remembered across a power cut
-  prefs.putUChar("fstart", 1);          // cleared once the fill has run STABLE_RUN_SEC
   fillStable = false;
   resumePending = false;
   riseRefLevel = lastLevelPct;          // NO_FLOW reference point
@@ -822,6 +825,7 @@ bool radioInit() {
   LoRa.setCodingRate4(LORA_CR_DENOM);
   LoRa.setTxPower(LORA_TX_DBM);
   LoRa.enableCrc();
+  LoRa.receive();
   lastRadioInitMs = millis();
   radioReady = true;
   return true;
@@ -867,6 +871,7 @@ void sendAck(uint32_t nodeId, uint32_t seq) {
     delay(5);
   }
   writeLoraReg(REG_IRQ_FLAGS, IRQ_TX_DONE_MASK);
+  LoRa.receive();
 }
 
 void pairWith(uint32_t nodeId, const char* how) {
@@ -911,8 +916,10 @@ void handlePacket(int size) {
     }
   }
 
-  bool wasOffline = everHeardNode && (millis() - lastPacketMs >= (unsigned long)cfg.nodeOfflineSec * 1000UL);
-  lastPacketMs = millis();
+  unsigned long now = millis();
+  bool wasOffline = everHeardNode && (now - lastPacketMs >= (unsigned long)cfg.nodeOfflineSec * 1000UL);
+  unsigned long pktGapMs = everHeardNode ? (now - lastPacketMs) : 0UL;
+  lastPacketMs = now;
   everHeardNode = true;
   lastRssi = rssi;
   lastSnr = snr;
@@ -930,7 +937,7 @@ void handlePacket(int size) {
   }
   nodeBattLow = lowNow;
 
-  bool rebootedNode = seq == 1 && lastSeq == 1 && (millis() - lastPacketMs) > 15000UL;
+  bool rebootedNode = seq == 1 && lastSeq == 1 && pktGapMs > 15000UL;
   if (rxCount > 0 && seq == lastSeq && !rebootedNode) {  // duplicate (node missed our ACK)
     dupCount++;
     sendAck(nodeId, seq);
@@ -952,8 +959,13 @@ void handlePacket(int size) {
 }
 
 void radioService() {
-  int size = LoRa.parsePacket();
-  if (size) handlePacket(size);
+  if (radioReady && (readLoraReg(REG_IRQ_FLAGS) & IRQ_RX_DONE_MASK)) {
+    int size = LoRa.parsePacket();
+    if (size) handlePacket(size);
+    LoRa.receive();
+  } else if (radioReady && readLoraReg(REG_OP_MODE) != MODE_RX_CONTINUOUS_LORA) {
+    LoRa.receive();
+  }
 
   unsigned long now = millis();
   if (radioReady && now - lastHealthMs >= RADIO_HEALTH_MS) {
@@ -1428,7 +1440,16 @@ void handleCommand(String line) {
   else if (cmd == "set") {
     int sp2 = rest.indexOf(' ');
     if (sp2 < 0) { LOG("[CLI] Usage: set <key> <value>"); return; }
-    applySetting(rest.substring(0, sp2), rest.substring(sp2 + 1).toFloat());
+    String key = rest.substring(0, sp2);
+    String rawVal = rest.substring(sp2 + 1);
+    rawVal.trim();
+    char* end = nullptr;
+    float parsed = strtof(rawVal.c_str(), &end);
+    if (!rawVal.length() || end == rawVal.c_str() || *end != '\0' || !isfinite(parsed)) {
+      LOG("[CLI] Invalid number '%s'", rawVal.c_str());
+      return;
+    }
+    applySetting(key, parsed);
   }
   else if (cmd == "calib") {
     if (lastDistanceCm <= 0) { LOG("[CLI] No valid distance yet"); return; }
@@ -1487,6 +1508,8 @@ void handleCommand(String line) {
   else if (cmd == "factory") factoryReset("serial");
   else if (cmd == "reboot") {
     relayWrite(false);
+    prefs.putUChar("filling", 0);
+    prefs.putUChar("fstart", 0);
     LOG("[CLI] Rebooting...");
     delay(100);
     ESP.restart();

@@ -788,7 +788,7 @@ export class FirebaseDeviceService implements DeviceService {
     cmd: CommandName,
     extra: Partial<Command> = {},
   ): Promise<CommandResult> {
-    if (!(await this.ensureOnline(2000))) return { status: 'timeout' };
+    if (!(await this.ensureOnline(2000))) return { status: 'timeout', errorCode: 'network' };
     const uid = this.uid();
     const cmdRef = push(ref(firebase.db, dev(deviceId, 'commands')));
     let stop: Unsubscribe = () => undefined;
@@ -807,8 +807,12 @@ export class FirebaseDeviceService implements DeviceService {
     try {
       try {
         await set(cmdRef, { ...extra, cmd, by: uid, at: serverTimestamp(), status: 'pending' });
-      } catch {
-        return { status: 'rejected' };
+      } catch (e) {
+        const code = dbError(e).code;
+        return {
+          status: 'rejected',
+          errorCode: code === 'permission' || code === 'network' ? code : 'unknown',
+        };
       }
       const result = await Promise.race([answer, timeout]);
       // Don't leave a command behind that nobody is waiting for any more.

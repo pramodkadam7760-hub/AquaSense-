@@ -23,6 +23,7 @@ import {
 } from '@/lib/validation';
 import { parseJoinInviteInput } from '@/lib/joinLink';
 import { USE_MOCK, errorCode } from '@/services';
+import { enterSetupFlow, leaveSetupFlow } from '@/services/appUpdates';
 import { rememberHotspotKey } from '@/services/controllerWifi';
 import { useAppStore } from '@/store/appStore';
 import { showToast } from '@/store/toastStore';
@@ -218,6 +219,10 @@ export default function AddDeviceScreen() {
   };
 
   // ---- A4 wait for the controller's first report
+  useEffect(() => {
+    enterSetupFlow();
+    return () => leaveSetupFlow();
+  }, []);
   const { state } = useDeviceState(step === 'wifi' ? deviceId : null);
   useEffect(() => {
     if (step !== 'wifi' || baselineUpdatedAt !== null) return;
@@ -227,7 +232,7 @@ export default function AddDeviceScreen() {
     return () => clearTimeout(id);
   }, [step, state, baselineUpdatedAt]);
   const freshByClock =
-    state != null && state.updatedAt >= waitStart - 90_000;
+    state != null && state.updatedAt >= waitStart - 5_000;
   const freshByBaseline =
     state != null && baselineUpdatedAt !== null && state.updatedAt > baselineUpdatedAt;
   const online = state != null && (USE_MOCK || freshByClock || freshByBaseline);

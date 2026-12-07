@@ -146,6 +146,7 @@ export interface Command {
 export interface CommandResult {
   status: 'done' | 'rejected' | 'timeout';
   reason?: RejectReason;
+  errorCode?: 'network' | 'permission' | 'unknown';
 }
 
 export interface ScheduleWait {

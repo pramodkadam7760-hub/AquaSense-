@@ -31,6 +31,7 @@ import {
 } from './AuthService';
 import type { Unsubscribe } from './DeviceService';
 import { firebase } from './firebase';
+import { useAppStore } from '@/store/appStore';
 import {
   authErrorCode,
   leaveSharedUpdates,
@@ -193,6 +194,7 @@ export class FirebaseAuthService implements AuthService {
       // ignore if Google sign-in isn't configured in this build
     }
     await signOut(firebase.auth);
+    useAppStore.getState().resetAccountState();
   }
 
   /**
@@ -226,17 +228,21 @@ export class FirebaseAuthService implements AuthService {
       if (ids.length > 0) {
         const updates: Record<string, unknown> = {};
         for (const id of ids) {
-          const ownerUid = (await get(ref(firebase.db, `devices/${id}/info/ownerUid`))).val();
-          if (ownerUid === user.uid) {
-            const membersVal = (await get(ref(firebase.db, `devices/${id}/members`))).val();
-            const memberUids =
-              membersVal && typeof membersVal === 'object' ? Object.keys(membersVal as object) : [];
-            Object.assign(updates, releaseUpdates(user.uid, id, memberUids));
-          } else {
-            Object.assign(updates, leaveSharedUpdates(user.uid, id));
+          try {
+            const ownerUid = (await get(ref(firebase.db, `devices/${id}/info/ownerUid`))).val();
+            if (ownerUid === user.uid) {
+              const membersVal = (await get(ref(firebase.db, `devices/${id}/members`))).val();
+              const memberUids =
+                membersVal && typeof membersVal === 'object' ? Object.keys(membersVal as object) : [];
+              Object.assign(updates, releaseUpdates(user.uid, id, memberUids));
+            } else {
+              Object.assign(updates, leaveSharedUpdates(user.uid, id));
+            }
+          } catch {
+            // Stale, retired, or unowned device entry: skip so users/${uid} cleanup still succeeds.
           }
         }
-        await update(ref(firebase.db), updates);
+        if (Object.keys(updates).length > 0) await update(ref(firebase.db), updates);
       }
       await remove(ref(firebase.db, `users/${user.uid}`));
       await deleteUser(user);

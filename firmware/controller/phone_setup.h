@@ -433,9 +433,16 @@ static void wifiCommand(const String& rest) {
     // rejoining an out-of-range saved Wi-Fi blocks the search: pause it, as apiScan() does
     if (WiFi.status() != WL_CONNECTED && !wifiDeadline) WiFi.disconnect(false, false);
     WiFi.scanDelete();
-    esp_task_wdt_reset();
-    int n = WiFi.scanNetworks(false, false);           // 2-4 s, well inside the watchdog time
-    esp_task_wdt_reset();
+    int n = WiFi.scanNetworks(true, false);
+    if (n == WIFI_SCAN_RUNNING) {
+      unsigned long waitStart = millis();
+      while (n == WIFI_SCAN_RUNNING && millis() - waitStart < 10000UL) {
+        radioService();
+        esp_task_wdt_reset();
+        delay(20);
+        n = WiFi.scanComplete();
+      }
+    }
     if (n < 0) {
       LOG("[WIFI] Search failed (%d) - try again", n);
     } else {

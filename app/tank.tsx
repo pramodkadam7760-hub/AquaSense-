@@ -7,9 +7,10 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { FaultBanner } from '@/components/FaultBanner';
 import { FlatTank } from '@/components/FlatTank';
 import { MotorButton } from '@/components/MotorButton';
-import { OfflineBanner } from '@/components/OfflineBanner';
+import { OfflineBanner, SensorOfflineBanner } from '@/components/OfflineBanner';
 import { SkyScene } from '@/components/SkyScene';
 import { HeaderButton, Screen } from '@/components/Screen';
 import { GlassCard } from '@/components/liquid/GlassCard';
@@ -112,6 +113,7 @@ export default function TankScreen() {
   const { schedules } = useSchedules(deviceId);
 
   const offline = isOffline(state, now);
+  const fault = state?.fault ?? 'none';
   const level = state?.levelPct ?? null;
   const motorOn = !!state?.motorOn && !offline;
   const startPct = config?.startPct ?? DEFAULT_CONFIG.startPct;
@@ -205,6 +207,12 @@ export default function TankScreen() {
       </View>
 
       {offline && <OfflineBanner since={state?.updatedAt ?? null} />}
+      {!offline && state?.setupDone && !state.nodeOnline && fault === 'none' && (
+        <SensorOfflineBanner />
+      )}
+      {fault !== 'none' && (
+        <FaultBanner fault={fault} maxRunMin={config?.maxRunMin ?? DEFAULT_CONFIG.maxRunMin} />
+      )}
 
       <Tile enter={0}
         label={t('home.waterLevel')}

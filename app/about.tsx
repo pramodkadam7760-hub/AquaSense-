@@ -19,6 +19,7 @@ import { PRIVACY_POLICY_URL, SUPPORT_PHONE } from '@/lib/appInfo';
 import { formatDateTimeIst } from '@/lib/time';
 import { updateAvailable } from '@/lib/version';
 import { USE_MOCK } from '@/services';
+import { checkAndApplyAppUpdate } from '@/services/appUpdates';
 import { showToast } from '@/store/toastStore';
 import { useTheme } from '@/theme';
 
@@ -39,24 +40,11 @@ export default function AboutScreen() {
   const busy = status === 'checking' || status === 'downloading';
   const checkForUpdate = async () => {
     if (busy) return;
-    if (!Updates.isEnabled || __DEV__) {
-      setStatus('unavailable'); // Expo Go and development builds load code from the computer
-      return;
-    }
-    setStatus('checking');
-    try {
-      const check = await Updates.checkForUpdateAsync();
-      if (!check.isAvailable) {
-        setStatus('latest');
-        return;
-      }
-      setStatus('downloading');
-      const fetched = await Updates.fetchUpdateAsync();
-      if (fetched.isNew || fetched.isRollBackToEmbedded) await Updates.reloadAsync();
-      else setStatus('latest');
-    } catch {
-      setStatus('failed');
-    }
+    const outcome = await checkAndApplyAppUpdate(true, (phase) => setStatus(phase));
+    if (outcome === 'unavailable') setStatus('unavailable');
+    else if (outcome === 'latest') setStatus('latest');
+    else if (outcome === 'failed') setStatus('failed');
+    else if (outcome === 'busy') setStatus('idle');
   };
   // Controller firmware over the air (firmware/controller/ota_update.h): only the tank's owner sees
   // this tank, and the controller installs only the published file, only with the pump off.

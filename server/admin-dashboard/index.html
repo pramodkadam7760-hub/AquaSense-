@@ -620,7 +620,7 @@
         if (selectedDeviceId && !$('logs-panel').hidden) {
           const current = devices.find((device) => device.id === selectedDeviceId);
           if (current) {
-            const { fw: _unusedFw, distanceCm: _unusedDist, ...rest } = current;
+            const { fw: _unusedFw, ...rest } = current;
             updateLiveReading(rest);
           }
         }
@@ -735,7 +735,7 @@
             signal: controller.signal,
           });
           if (!response.ok || !response.body) {
-            if (response.status === 401) {
+            if (response.status === 401 || response.status === 403) {
               clearSession('Your session expired. Please sign in again.', true);
               return;
             }
@@ -744,12 +744,31 @@
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
           let buffer = '';
+          let renderQueued = false;
+          const scheduleRender = () => {
+            if (renderQueued) return;
+            renderQueued = true;
+            requestAnimationFrame(() => {
+              renderQueued = false;
+              render();
+            });
+          };
           while (idToken && !controller.signal.aborted) {
-            const { value, done } = await reader.read();
+            let idleTimer;
+            const { value, done } = await Promise.race([
+              reader.read().finally(() => clearTimeout(idleTimer)),
+              new Promise((_, reject) => {
+                idleTimer = setTimeout(() => {
+                  controller.abort();
+                  reject(new Error('Live status timed out.'));
+                }, 45_000);
+              }),
+            ]);
             if (done) break;
             buffer += decoder.decode(value, { stream: true });
             const blocks = buffer.split(/\r?\n\r?\n/);
             buffer = blocks.pop() || '';
+            let dirty = false;
             for (const block of blocks) {
               const dataLine = block.split(/\r?\n/).find((line) => line.startsWith('data:'));
               if (!dataLine) continue;
@@ -761,6 +780,7 @@
               }
               const device = devices.find((item) => item.id === status.deviceId);
               if (!device) continue;
+              dirty = true;
               if (status.removed) {
                 devices = devices.filter((item) => item.id !== status.deviceId);
               } else {
@@ -768,6 +788,7 @@
                 device.online = status.online;
                 device.updatedAt = status.updatedAt;
                 device.levelPct = status.levelPct;
+                device.distanceCm = status.distanceCm;
                 device.nodeOnline = status.nodeOnline;
                 device.nodeBattMv = status.nodeBattMv;
                 device.nodeRssi = status.nodeRssi;
@@ -825,8 +846,9 @@
                   });
                 }
               }
-              render();
+              dirty = true;
             }
+            if (dirty) scheduleRender();
           }
           if (idToken && !controller.signal.aborted && statusAbortController === controller) {
             setNotice('Live status disconnected. Reconnecting…');
@@ -991,12 +1013,27 @@
             cache: 'no-store',
             signal: controller.signal,
           });
-          if (!response.ok || !response.body) throw new Error('Live sensor feed unavailable');
+          if (!response.ok || !response.body) {
+            if (response.status === 401 || response.status === 403) {
+              clearSession('Your session expired. Please sign in again.', true);
+              return;
+            }
+            throw new Error('Live sensor feed unavailable');
+          }
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
           let buffer = '';
           while (selectedDeviceId === deviceId) {
-            const { value, done } = await reader.read();
+            let idleTimer;
+            const { value, done } = await Promise.race([
+              reader.read().finally(() => clearTimeout(idleTimer)),
+              new Promise((_, reject) => {
+                idleTimer = setTimeout(() => {
+                  controller.abort();
+                  reject(new Error('Live sensor feed timed out'));
+                }, 45_000);
+              }),
+            ]);
             if (done) break;
             buffer += decoder.decode(value, { stream: true });
             const blocks = buffer.split(/\r?\n\r?\n/);
@@ -1291,10 +1328,14 @@
           btn.disabled = false;
         }
       }
+      let commandInFlight = false;
       async function runAdminCommand(cmd, extra = {}) {
-        if (!selectedDeviceId) return;
+        if (!selectedDeviceId || commandInFlight) return;
         if (cmd === 'reboot' && !window.confirm(`Restart controller ${selectedDeviceId} now?`)) return;
         if (cmd === 'unpair' && !window.confirm(`Unpair the Tank Node from ${selectedDeviceId}? The pump will not run automatically until paired again.`)) return;
+        commandInFlight = true;
+        const cmdButtons = [...document.querySelectorAll('[data-admin-cmd], #pair-id-btn')];
+        for (const button of cmdButtons) button.disabled = true;
         setNotice(`Sending ${commandLabel(cmd)}…`, false, $('cmd-notice'));
         try {
           const response = await apiFetch(`/api/devices/${encodeURIComponent(selectedDeviceId)}/command`, {
@@ -1324,6 +1365,9 @@
           }
         } catch (error) {
           setNotice(error.message || 'Command failed.', true, $('cmd-notice'));
+        } finally {
+          commandInFlight = false;
+          for (const button of cmdButtons) button.disabled = false;
         }
       }
       $('settings-form').addEventListener('submit', (event) => void saveAdminSettings(event));
