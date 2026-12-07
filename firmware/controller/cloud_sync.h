@@ -1090,7 +1090,8 @@ static uint32_t cloudChunkRem = 0;
 static uint8_t  cloudChunkState = 0;    // 0 = len line, 1 = payload, 2 = crlf after payload
 static char     cloudChunkLenBuf[12];
 static uint8_t  cloudChunkLenPos = 0;
-static uint32_t cloudStreamByteMs = 0;
+static uint32_t cloudStreamByteMs = 0, cloudCmdPollAtMs = 0;
+#define CLOUD_CMD_REST_POLL_MS 15000UL
 static uint32_t cloudStreamRetryAt = 0, cloudStreamBackoff = 0;
 static char     cloudHandled[8][32];
 static uint8_t  cloudHandledNext = 0;
@@ -1321,6 +1322,35 @@ static bool cloudServiceStream() {
   return true;
 }
 
+// Fallback REST poll whenever the SSE stream is closed or hasn't received frames recently,
+// ensuring commands never stall if an upstream proxy drops SSE.
+static bool cloudServiceCommandsRest() {
+  bool streamHealthy = cloudStreamOpen && cloudStreamClient.connected() &&
+                       (millis() - cloudStreamByteMs < 45000UL);
+  if (streamHealthy) return true;
+  if (cloudCmdPollAtMs && millis() - cloudCmdPollAtMs < CLOUD_CMD_REST_POLL_MS) return true;
+  cloudCmdPollAtMs = millis();
+
+  String resp;
+  int code = cloudDb("GET", "/commands", "", &resp);
+  if (code <= 0 || code == 401 || code >= 500) return false;
+  if (code != 200 || resp == "null" || !resp.length()) return true;
+
+  JsonDocument doc;
+  if (deserializeJson(doc, resp) || !doc.is<JsonObjectConst>()) return true;
+  bool didTidy = false;
+  for (JsonPairConst kv : doc.as<JsonObjectConst>()) {
+    const char* st = kv.value()["status"] | "";
+    int64_t at = kv.value()["at"] | (int64_t)0;
+    bool allowTidy = !didTidy && strcmp(st, "pending") != 0 && cloudHaveTime && at > 0 &&
+                     cloudNow() - at > (int64_t)CLOUD_CLEANUP_AGE_MS;
+    if (allowTidy) didTidy = true;
+    if (!cloudExamine(kv.key().c_str(), kv.value(), allowTidy)) return false;
+    if (!cloudFlushUrgentState()) return false;
+  }
+  return true;
+}
+
 #include "ota_update.h"
 
 // ---- the task -----------------------------------------------------------------------------
@@ -1354,6 +1384,9 @@ static bool cloudStep() {
   if (!cloudServiceAnswers()) return false;
   if (!cloudServiceEvents()) return false;
   if (!cloudServiceState()) return false;
+  if (!cloudServiceStream()) return false;
+  if (!cloudServiceCommandsRest()) return false;
+  if (!cloudServiceAnswers()) return false;
   if (!cloudServiceLevels()) return false;
   if (!cloudFlushUrgentState()) return false;
   if (!cloudServiceSettings()) return false;
@@ -1362,9 +1395,6 @@ static bool cloudStep() {
   if (!cloudFlushUrgentState()) return false;
   if (!cloudServiceSchedules()) return false;
   if (!cloudFlushUrgentState()) return false;
-  if (!cloudServiceAnswers()) return false;
-  if (!cloudServiceStream()) return false;
-  if (!cloudServiceState()) return false;
   if (!cloudServiceAnswers()) return false;
   if (!otaServiceCloud()) return false;
   return cloudFlushUrgentState();
