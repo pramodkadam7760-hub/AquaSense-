@@ -398,6 +398,7 @@ static void startPhoneSetup() {
   prefs.getBytes("phoneLabel", &label, sizeof(label));
   prefs.getBytes("homeWifi", &savedNetwork, sizeof(savedNetwork));
   WiFi.persistent(false);
+  WiFi.setSleep(false);
   if (label.id[0] && label.key[0]) {
     setupKey = label.key;
     setupId = label.id;
@@ -408,6 +409,7 @@ static void startPhoneSetup() {
   if (!setupAp) WiFi.mode(savedNetwork.ssid[0] ? WIFI_STA : WIFI_OFF);
   if (savedNetwork.ssid[0]) {
     WiFi.begin(savedNetwork.ssid, wifiPassOrNull(savedNetwork));
+    WiFi.setSleep(false);
     wifiMessage = "Previously saved Wi-Fi settings are available.";
   }
 }

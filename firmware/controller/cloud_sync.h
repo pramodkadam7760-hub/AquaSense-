@@ -27,7 +27,7 @@
 #include <time.h>
 #include "cloud_config.h"   // not in git: copy cloud_config.example.h
 
-#define CLOUD_STATE_HEARTBEAT_MS   60000UL   // the app shows "offline" after 180 s without a write
+#define CLOUD_STATE_HEARTBEAT_MS   45000UL   // keep-alive friendly heartbeat; app marks offline after 180 s
 #define CLOUD_STATE_MIN_GAP_MS      2000UL   // at most one state write per 2 s
 #define CLOUD_CONFIG_POLL_MS       30000UL
 #define CLOUD_TOKEN_RENEW_MS     3000000UL   // ID tokens last 60 min: sign in again after 50
@@ -570,22 +570,35 @@ static String cloudPath(const char* sub) {
 }
 
 // One REST call. Returns the HTTP status (<= 0 = no connection). 401 means the token expired.
+// When reusing a keep-alive HTTPS client, Firebase can close the idle socket (~55-60 s);
+// if that write fails, drop the stale socket and retry once immediately on a fresh TLS session.
 static int cloudRequest(WiFiClientSecure& client, bool keepOpen, const char* method,
                         const String& url, const String& body, String* response = nullptr) {
-  HTTPClient http;
-  http.setReuse(keepOpen);
-  http.setConnectTimeout(8000);
-  http.setTimeout(8000);
-  if (!http.begin(client, url)) return -1;
-  if (body.length()) http.addHeader("Content-Type", "application/json");
-  int code = http.sendRequest(method, (uint8_t*)body.c_str(), body.length());
-  if (code > 0) {
-    String text = http.getString();   // read it all so the connection can be reused
-    if (response) *response = text;
+  for (int attempt = 0; attempt < 2; attempt++) {
+    bool reused = keepOpen && client.connected();
+    HTTPClient http;
+    http.setReuse(keepOpen);
+    http.setConnectTimeout(4500);
+    http.setTimeout(4500);
+    if (!http.begin(client, url)) {
+      if (keepOpen) client.stop();
+      return -1;
+    }
+    if (body.length()) http.addHeader("Content-Type", "application/json");
+    int code = http.sendRequest(method, (uint8_t*)body.c_str(), body.length());
+    if (code > 0) {
+      String text = http.getString();   // read it all so the connection can be reused
+      if (response) *response = text;
+    }
+    http.end();
+    if (code == 401) cloudHaveToken = false;
+    if (code <= 0 && keepOpen) {
+      client.stop();
+      if (reused && attempt == 0) continue;
+    }
+    return code;
   }
-  http.end();
-  if (code == 401) cloudHaveToken = false;
-  return code;
+  return -1;
 }
 static bool cloudOkCode(int code) { return code == 200 || code == 204; }
 
@@ -1092,10 +1105,10 @@ static bool cloudStreamConnect() {
   String path = String("/devices/") + cloudDeviceId + "/commands.json?auth=" + cloudToken;
   for (int hop = 0; hop < 3; hop++) {
     cloudStreamClient.stop();
+    cloudStreamClient.setTimeout(4000);   // bound both connect/TLS wait and header reads
     if (!cloudStreamClient.connect(host.c_str(), 443)) return false;
     cloudStreamClient.printf("GET %s HTTP/1.1\r\nHost: %s\r\nAccept: text/event-stream\r\n"
                              "Cache-Control: no-cache\r\n\r\n", path.c_str(), host.c_str());
-    cloudStreamClient.setTimeout(10000);   // milliseconds (Stream::setTimeout) for the header lines below
     String status = cloudStreamClient.readStringUntil('\n');
     int code = status.length() > 12 ? status.substring(9, 12).toInt() : 0;
     String location;

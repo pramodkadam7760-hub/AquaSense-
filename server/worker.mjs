@@ -22,7 +22,7 @@ const googleAuth = new GoogleAuth({
 const STARTED_AT = Date.now();
 const EVENT_ALERTS = process.env.EVENT_ALERTS !== 'false';
 const MAX_EVENT_AGE_MS = 30 * 60 * 1000;
-const OFFLINE_AFTER_MS = 90 * 1000;
+const OFFLINE_AFTER_MS = 180 * 1000;
 const OFFLINE_CHECK_MS = 20 * 1000;
 const RECEIPT_DELAY_MS = 15_000;
 const FETCH_TIMEOUT_MS = 10_000;
