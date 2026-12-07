@@ -590,9 +590,15 @@ static int cloudRequest(WiFiClientSecure& client, bool keepOpen, const char* met
     }
     if (body.length()) http.addHeader("Content-Type", "application/json");
     int code = http.sendRequest(method, (uint8_t*)body.c_str(), body.length());
-    if (code > 0) {
-      String text = http.getString();   // read it all so the connection can be reused
-      if (response) *response = text;
+    if (response) response->clear();
+    if (code > 0 && code != 204 && code != 205 && code != 304 && strcmp(method, "HEAD") != 0) {
+      int len = http.getSize();
+      if (len > 0 || (len < 0 && response != nullptr)) {
+        String text = http.getString();   // drain body cleanly so the connection can be reused
+        if (response) *response = text;
+      } else if (len < 0 && keepOpen) {
+        client.stop();                    // unknown length on ignored body: close instead of stalling
+      }
     }
     http.end();
     if (code == 401) cloudHaveToken = false;
@@ -1112,8 +1118,10 @@ static bool cloudStreamConnect() {
   String path = String("/devices/") + cloudDeviceId + "/commands.json?auth=" + cloudToken;
   for (int hop = 0; hop < 3; hop++) {
     cloudStreamClient.stop();
-    cloudStreamClient.setTimeout(4000);   // bound both connect/TLS wait and header reads
-    if (!cloudStreamClient.connect(host.c_str(), 443)) return false;
+    cloudStreamClient.setConnectionTimeout(4500);
+    cloudStreamClient.setHandshakeTimeout(5);
+    cloudStreamClient.setTimeout(4000);   // bound readStringUntil() header reads
+    if (!cloudStreamClient.connect(host.c_str(), 443, 4500)) return false;
     cloudStreamClient.printf("GET %s HTTP/1.1\r\nHost: %s\r\nAccept: text/event-stream\r\n"
                              "Cache-Control: no-cache\r\n\r\n", path.c_str(), host.c_str());
     String status = cloudStreamClient.readStringUntil('\n');
@@ -1416,8 +1424,17 @@ static bool cloudUrgentPending() {
 static void cloudTask(void*) {
   size_t bundleSize = x509_crt_bundle_end - x509_crt_bundle_start;
   cloudDbClient.setCACertBundle(x509_crt_bundle_start, bundleSize);
+  cloudDbClient.setConnectionTimeout(4500);
+  cloudDbClient.setTimeout(4500);
+  cloudDbClient.setHandshakeTimeout(5);
   cloudAuthClient.setCACertBundle(x509_crt_bundle_start, bundleSize);
+  cloudAuthClient.setConnectionTimeout(4500);
+  cloudAuthClient.setTimeout(4500);
+  cloudAuthClient.setHandshakeTimeout(5);
   cloudStreamClient.setCACertBundle(x509_crt_bundle_start, bundleSize);
+  cloudStreamClient.setConnectionTimeout(4500);
+  cloudStreamClient.setTimeout(4000);
+  cloudStreamClient.setHandshakeTimeout(5);
   uint32_t retryAt = 0, lastAttemptAt = 0, backoff = CLOUD_RETRY_MIN_MS;
   bool wasConnected = false;
   for (;;) {

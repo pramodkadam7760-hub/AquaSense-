@@ -190,22 +190,31 @@ static void otaInstall() {
   cloudStreamClose();
   cloudDbClient.stop();
 
+  auto setAuthTimeouts = [](uint32_t ms, unsigned long hsSec) {
+    cloudAuthClient.setConnectionTimeout(ms);
+    cloudAuthClient.setHandshakeTimeout(hsSec);
+    cloudAuthClient.setTimeout(ms);
+  };
+  setAuthTimeouts(OTA_STALL_MS, 10);
   HTTPClient http;
   http.setReuse(false);
   http.setConnectTimeout(10000);
   http.setTimeout(OTA_STALL_MS);                           // no data this long = failed
-  if (!http.begin(cloudAuthClient, r.url)) { otaFail("download"); return; }
+  if (!http.begin(cloudAuthClient, r.url)) { setAuthTimeouts(4500, 5); otaFail("download"); return; }
   int code = http.GET();
   int announced = http.getSize();                          // -1 when chunked
   if (code != 200 || (announced > 0 && announced != (int)r.size)) {
     LOG("[OTA] Download refused: HTTP %d, %d bytes announced", code, announced);
-    http.end(); otaFail("download"); return;
+    http.end(); setAuthTimeouts(4500, 5); otaFail("download"); return;
   }
-  if (!Update.begin(r.size, U_FLASH) || !Update.setMD5(r.md5)) { http.end(); otaFail("install"); return; }
+  if (!Update.begin(r.size, U_FLASH) || !Update.setMD5(r.md5)) {
+    http.end(); setAuthTimeouts(4500, 5); otaFail("install"); return;
+  }
 
   OtaSink sink(r.size);
   int got = http.writeToStream(&sink);
   http.end();
+  setAuthTimeouts(4500, 5);
   if (sink.pumpStarted) { Update.abort(); otaFail("pump_running"); return; }
   if (got < 0 || sink.tooBig || sink.done != r.size) {
     LOG("[OTA] Download incomplete: %u of %lu bytes (HTTP client %d)", (unsigned)sink.done,
