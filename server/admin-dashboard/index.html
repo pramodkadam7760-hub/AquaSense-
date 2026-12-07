@@ -589,9 +589,11 @@
             : ((d.nodeRssi <= -100 || (d.nodeSnr != null && d.nodeSnr <= -9))
               ? 'Weak'
               : (d.nodeRssi <= -90 ? 'Fair' : 'Good'));
-          const loraInfo = d.nodeRssi != null
-            ? `<span class="secondary">LoRa ${escapeHtml(d.nodeRssi)} dBm${d.nodeSnr != null ? ` · SNR ${escapeHtml(d.nodeSnr)} dB` : ''} (${loraQuality})</span>`
-            : '';
+          const loraText = d.nodeRssi != null
+            ? `LoRa ${escapeHtml(d.nodeRssi)} dBm${d.nodeSnr != null ? ` · SNR ${escapeHtml(d.nodeSnr)} dB` : ''} (${loraQuality})`
+            : 'LoRa — (no packet yet)';
+          const wifiText = d.wifiRssi != null ? ` · Wi-Fi ${escapeHtml(d.wifiRssi)} dBm` : '';
+          const loraInfo = `<span class="secondary">${loraText}${wifiText}</span>`;
           const firmware = d.firmware === 'Unknown' ? 'Unknown' : `v${escapeHtml(d.firmware)}`;
           const update = needsUpdate(d)
             ? `<span class="pill needs-update">Update to v${escapeHtml(latestVersion)}</span>`
