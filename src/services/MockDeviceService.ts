@@ -554,6 +554,11 @@ export class MockDeviceService implements DeviceService, MockDebugApi {
     return () => undefined;
   }
 
+  subscribeServerTimeOffset(cb: (offsetMs: number) => void): Unsubscribe {
+    cb(0);
+    return () => undefined;
+  }
+
   async sendCommand(deviceId: string, cmd: CommandName): Promise<CommandResult> {
     return this.runCommand(deviceId, cmd);
   }

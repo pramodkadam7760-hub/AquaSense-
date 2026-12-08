@@ -106,4 +106,16 @@ describe('levelPointsForDay', () => {
     expect(levelPointsForDay([], day, now, 64)).toEqual([{ at: now, pct: 64 }]);
     expect(levelPointsForDay([], at(4, 0), now, 64)).toEqual([]);
   });
+
+  it('merges hourly /levels readings for zero-fill days and keeps event points within 10 min', () => {
+    const now = at(5, 10);
+    const pts = levelPointsForDay(
+      [ev({ type: 'motor_on', at: at(5, 8) + 3 * 60_000, levelPct: 28 })],
+      day,
+      now,
+      70,
+      { 0: 80, 4: 60, 8: 31, 12: 50 }, // 08:00 is within 10 min of event -> event wins; 12:00 is future -> skipped
+    );
+    expect(pts.map((p) => p.pct)).toEqual([80, 60, 28, 70]);
+  });
 });

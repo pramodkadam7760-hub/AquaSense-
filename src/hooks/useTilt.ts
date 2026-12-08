@@ -1,14 +1,11 @@
 // Phone tilt for the sloshing water (Reanimated's built-in motion sensor, works in Expo Go).
-// Returns the water surface angle in degrees, sprung so it overshoots and settles like water.
-// Zero on web, when Reduce Motion is on, or when `enabled` is false.
-import { useEffect } from 'react';
+// Renderless <GravityDriver> mounts `useAnimatedSensor` only while tilt is active, so leaving a
+// screen or going offline releases the OS gravity sensor cleanly and re-registers on return.
 import { Platform } from 'react-native';
 import {
   SensorType,
   useAnimatedReaction,
   useAnimatedSensor,
-  useReducedMotion,
-  useSharedValue,
   withSpring,
   type SharedValue,
 } from 'react-native-reanimated';
@@ -16,33 +13,27 @@ import {
 const MAX_DEG = 16;
 const G = 9.81;
 
-function useTiltNative(enabled: boolean): SharedValue<number> {
-  const reduce = useReducedMotion();
-  const angle = useSharedValue(0);
-  const { sensor, unregister } = useAnimatedSensor(SensorType.GRAVITY, { interval: 33 });
-  const on = enabled && !reduce;
-
-  useEffect(() => {
-    if (!on) unregister();
-  }, [on, unregister]);
+function GravityDriverNative({ angle }: { angle: SharedValue<number> }) {
+  const { sensor } = useAnimatedSensor(SensorType.GRAVITY, { interval: 33 });
 
   useAnimatedReaction(
-    () => (on ? sensor.value.x : 0),
+    () => sensor.value.x,
     (x) => {
       // Gravity x is ±9.81 when the phone is on its side. The surface stays level with the
       // ground, so on screen it turns the other way to the phone.
       const deg = (Math.asin(Math.max(-1, Math.min(1, x / G))) * 180) / Math.PI;
       const target = Math.max(-MAX_DEG, Math.min(MAX_DEG, deg));
-      angle.value = withSpring(target, { damping: 7, stiffness: 70, mass: 1 });
+      angle.set(withSpring(target, { damping: 7, stiffness: 70, mass: 1 }));
     },
-    [on],
+    [],
   );
-  return angle;
+
+  return null;
 }
 
-function useTiltWeb(): SharedValue<number> {
-  return useSharedValue(0);
+function GravityDriverWeb() {
+  return null;
 }
 
-export const useTilt: (enabled: boolean) => SharedValue<number> =
-  Platform.OS === 'web' ? useTiltWeb : useTiltNative;
+export const GravityDriver: (props: { angle: SharedValue<number> }) => null =
+  Platform.OS === 'web' ? GravityDriverWeb : GravityDriverNative;

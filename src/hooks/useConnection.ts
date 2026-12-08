@@ -1,24 +1,50 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
-import { deviceService } from '@/services';
+import { deviceService, type Unsubscribe } from '@/services';
 
 /** Ignore short drops (and the moment before the first connect at start-up). */
 const GRACE_MS = 4000;
 
+let online = true;
+const listeners = new Set<() => void>();
+let unsub: Unsubscribe | null = null;
+let graceTimer: ReturnType<typeof setTimeout> | undefined;
+
+function setOnline(next: boolean): void {
+  if (online === next) return;
+  online = next;
+  listeners.forEach((l) => l());
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  if (!unsub) {
+    unsub = deviceService.subscribeConnection((up) => {
+      if (graceTimer) {
+        clearTimeout(graceTimer);
+        graceTimer = undefined;
+      }
+      if (up) setOnline(true);
+      else graceTimer = setTimeout(() => setOnline(false), GRACE_MS);
+    });
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      if (graceTimer) {
+        clearTimeout(graceTimer);
+        graceTimer = undefined;
+      }
+      unsub?.();
+      unsub = null;
+      online = true;
+    }
+  };
+}
+
+const getSnapshot = () => online;
+
 /** False when this phone has had no connection to the backend for a few seconds. */
 export function useConnection(): boolean {
-  const [online, setOnline] = useState(true);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const stop = deviceService.subscribeConnection((up) => {
-      if (timer) clearTimeout(timer);
-      if (up) setOnline(true);
-      else timer = setTimeout(() => setOnline(false), GRACE_MS);
-    });
-    return () => {
-      if (timer) clearTimeout(timer);
-      stop();
-    };
-  }, []);
-  return online;
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

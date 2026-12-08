@@ -26,7 +26,9 @@ import { applyStatus, useDeviceConfig } from '@/hooks/useDeviceConfig';
 import { useDeviceActions, useSelectedDevice } from '@/hooks/useDevices';
 import { useDeviceState } from '@/hooks/useDeviceState';
 import { useNow } from '@/hooks/useNow';
+import { useSceneActive } from '@/hooks/useSceneActive';
 import { isOffline } from '@/lib/level';
+import { serverNow } from '@/lib/serverTime';
 import { PUMP_PRESETS, formatPrice } from '@/lib/usage';
 import { LIMITS, validateConfigPatch, validateTankLitres } from '@/lib/validation';
 import { AuthError, ServiceError, USE_MOCK, errorCode } from '@/services';
@@ -47,7 +49,8 @@ function SettingsScreenInner() {
   const compact = useWindowDimensions().width < 360;
   // More has its own colour: orange icon tiles.
   const tint = { color: colors.section.more, bg: colors.sectionSoft.more };
-  const now = useNow(15_000);
+  const sceneActive = useSceneActive();
+  const now = useNow(15_000, sceneActive);
   const { signOut, deleteAccount } = useAuth();
   const { deviceId, info, role } = useSelectedDevice();
   const isOwner = role === 'owner';
@@ -127,7 +130,7 @@ function SettingsScreenInner() {
 
   const saveConfig = async (patch: Parameters<typeof save>[0]) => {
     try {
-      const at = Date.now();
+      const at = serverNow();
       await save(patch);
       setSavedAt(at);
       return true;
@@ -341,6 +344,7 @@ function SettingsScreenInner() {
               width={104}
               stopPct={stopPct}
               startPct={startPct}
+              active={sceneActive}
             />
             <View style={[styles.steppers, compact && styles.steppersCompact]}>
               <Stepper

@@ -17,8 +17,10 @@ import { IconTile, Muted, Pill, Segmented } from '@/components/ui';
 import { useDeviceConfig } from '@/hooks/useDeviceConfig';
 import { useSelectedDevice } from '@/hooks/useDevices';
 import { useDeviceState } from '@/hooks/useDeviceState';
-import { useEvents } from '@/hooks/useEvents';
+import { useEventsSince } from '@/hooks/useEventsSince';
+import { useLevelLog } from '@/hooks/useLevelLog';
 import { useNow } from '@/hooks/useNow';
+import { useSceneActive } from '@/hooks/useSceneActive';
 import { DEFAULT_CONFIG } from '@/lib/defaults';
 import {
   groupItemsByDay,
@@ -29,9 +31,9 @@ import {
 } from '@/lib/history';
 import { levelBand } from '@/lib/level';
 import { dayCompact, dayShort } from '@/lib/scheduleText';
-import { formatDateTimeIst, formatDayIst, istParts } from '@/lib/time';
+import { addDays, formatDateTimeIst, formatDayIst, istParts, istStartOfDay } from '@/lib/time';
 import { formatLitres, formatRupees, usagePeriod } from '@/lib/usage';
-import { errorCode } from '@/services';
+import { deviceService, errorCode } from '@/services';
 import { showToast } from '@/store/toastStore';
 import { font, useTheme } from '@/theme';
 
@@ -45,11 +47,17 @@ export default function HistoryScreen() {
       ? t('time.durHourMin', { h: Math.floor(minutes / 60), m: minutes % 60 })
       : t('time.durMin', { n: minutes });
   const { colors, typography } = useTheme();
-  const now = useNow(60_000);
+  const sceneActive = useSceneActive();
+  const now = useNow(60_000, sceneActive);
   const { deviceId, info, role } = useSelectedDevice();
   const { state } = useDeviceState(deviceId);
   const { config } = useDeviceConfig(deviceId);
-  const { events, clear } = useEvents(deviceId);
+  // Load 14 days so the 7-day strip and 7-day-vs-previous-7-day usage card never get clipped by
+  // a 200-event cap and always agree with UsageScreen.
+  const todayStart = istStartOfDay(now);
+  const { events } = useEventsSince(deviceId, addDays(todayStart, -14));
+  // Share the exact same `/levels` key as HomeScreen (1 listener total).
+  const levelLog = useLevelLog(deviceId, istParts(addDays(todayStart, -8)).dateKey);
   const todayKey = istParts(now).dateKey;
   const [selectedDay, setSelectedDay] = useState<string>(todayKey);
   const prevTodayRef = useRef(todayKey);
@@ -68,7 +76,7 @@ export default function HistoryScreen() {
     if (clearing) return;
     setClearing(true);
     try {
-      await clear();
+      if (deviceId) await deviceService.clearEvents(deviceId);
       showToast(t('history.clearDone'), 'success');
     } catch (e) {
       showToast(t(`errors.${errorCode(e)}`), 'error');
@@ -83,8 +91,8 @@ export default function HistoryScreen() {
   const day = days.find((d) => d.dateKey === selectedDay) ?? days[days.length - 1];
   const level = state?.levelPct ?? null;
   const points = useMemo(
-    () => (day ? levelPointsForDay(events, day.dayStart, now, level) : []),
-    [events, day, now, level],
+    () => (day ? levelPointsForDay(events, day.dayStart, now, level, levelLog[day.dateKey]) : []),
+    [events, day, now, level, levelLog],
   );
   const groups = useMemo(() => {
     const shown = items.filter((i) =>

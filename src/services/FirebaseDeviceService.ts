@@ -698,6 +698,13 @@ export class FirebaseDeviceService implements DeviceService {
     return onValue(ref(firebase.db, '.info/connected'), (s) => cb(s.val() === true));
   }
 
+  subscribeServerTimeOffset(cb: (offsetMs: number) => void): Unsubscribe {
+    return onValue(ref(firebase.db, '.info/serverTimeOffset'), (s) => {
+      const v = s.val();
+      cb(typeof v === 'number' && Number.isFinite(v) ? v : 0);
+    });
+  }
+
   // ---- writes -------------------------------------------------------------
 
   async setConfig(deviceId: string, patch: Partial<DeviceConfig>): Promise<void> {

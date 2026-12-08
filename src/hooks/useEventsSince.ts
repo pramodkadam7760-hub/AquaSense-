@@ -1,27 +1,20 @@
-import { useEffect, useState } from 'react';
-
 import { deviceService } from '@/services';
 import type { DeviceEvent } from '@/types/aquasense';
+import { useSubscription } from './useSubscription';
 
 const EMPTY: DeviceEvent[] = [];
 
-/** Every event since `since` (ms), live, newest first. Used by the Usage screen (60 days). */
+const subscribe = (key: string, cb: (events: DeviceEvent[]) => void) => {
+  const sep = key.indexOf('#');
+  return deviceService.subscribeEventsSince(key.slice(0, sep), Number(key.slice(sep + 1)), cb);
+};
+
+/** Every event since `since` (ms), live, newest first. Shared across History and Usage screens. */
 export function useEventsSince(
   deviceId: string | null,
   since: number,
 ): { events: DeviceEvent[]; loading: boolean } {
   const key = deviceId == null ? null : `${deviceId}#${since}`;
-  const [snap, setSnap] = useState<{ key: string; events: DeviceEvent[] } | null>(null);
-
-  useEffect(() => {
-    if (deviceId == null) return;
-    const k = `${deviceId}#${since}`;
-    return deviceService.subscribeEventsSince(deviceId, since, (events) =>
-      setSnap({ key: k, events }),
-    );
-  }, [deviceId, since]);
-
-  if (key == null) return { events: EMPTY, loading: false };
-  if (snap?.key !== key) return { events: EMPTY, loading: true };
-  return { events: snap.events, loading: false };
+  const { value: events, loading } = useSubscription(key, 0, subscribe, EMPTY);
+  return { events, loading };
 }

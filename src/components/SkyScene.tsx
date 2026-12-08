@@ -57,6 +57,7 @@ export const SkyScene = memo(function SkyScene({
   sunRadius = 11,
   fadeAt = 0.62,
   radius = 0,
+  active = true,
   style,
 }: {
   width: number;
@@ -67,11 +68,13 @@ export const SkyScene = memo(function SkyScene({
   /** Fraction of the height where the tint has faded out completely. */
   fadeAt?: number;
   radius?: number;
+  /** False when unfocused/backgrounded: pauses glow, rays and star twinkle loops. */
+  active?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   const { colors } = useTheme();
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
-  const now = useNow(60_000);
+  const now = useNow(60_000, active);
   const part = dayPart(now);
   const sky = colors.skyByTime[part];
   const body = skyBody(now);
@@ -79,9 +82,9 @@ export const SkyScene = memo(function SkyScene({
   const night = body.kind === 'moon';
   const r = sunRadius;
 
-  const pulse = useLoop(3200, { reverse: true });
-  const spin = useLoop(14000, { active: part === 'day' && !night });
-  const starLoop = useLoop(2600, { active: night });
+  const pulse = useLoop(3200, { reverse: true, active });
+  const spin = useLoop(14000, { active: active && part === 'day' && !night });
+  const starLoop = useLoop(2600, { active: active && night });
   const glowProps = useAnimatedProps(() => ({ r: r * (night ? 2.2 : 2) * (1 + pulse.value * 0.12) }));
   const rayProps = useAnimatedProps(() => {
     const a0 = spin.value * 2 * Math.PI;

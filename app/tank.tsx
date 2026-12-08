@@ -18,10 +18,11 @@ import { AppSwitch, type IconName } from '@/components/ui';
 import { useDeviceConfig } from '@/hooks/useDeviceConfig';
 import { useSelectedDevice } from '@/hooks/useDevices';
 import { useDeviceState } from '@/hooks/useDeviceState';
-import { useNow } from '@/hooks/useNow';
+import { useNow, useTimestampExpired } from '@/hooks/useNow';
+import { useSceneActive } from '@/hooks/useSceneActive';
 import { useSchedules } from '@/hooks/useSchedules';
 import { DEFAULT_CONFIG } from '@/lib/defaults';
-import { isOffline, levelBand, litres, wifiBars } from '@/lib/level';
+import { OFFLINE_AFTER_MS, levelBand, litres, wifiBars } from '@/lib/level';
 import { nextFill } from '@/lib/scheduleText';
 import { showToast } from '@/store/toastStore';
 import { font, useTheme } from '@/theme';
@@ -105,14 +106,15 @@ function Tile({
 export default function TankScreen() {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
-  const now = useNow(15_000);
+  const sceneActive = useSceneActive();
+  const now = useNow(60_000, sceneActive);
   const [skySize, setSkySize] = useState({ w: 0, h: 0 });
   const { deviceId, info, role } = useSelectedDevice();
   const { state } = useDeviceState(deviceId);
   const { config, save } = useDeviceConfig(deviceId);
   const { schedules } = useSchedules(deviceId);
 
-  const offline = isOffline(state, now);
+  const offline = useTimestampExpired(state?.updatedAt ?? null, OFFLINE_AFTER_MS);
   const fault = state?.fault ?? 'none';
   const level = state?.levelPct ?? null;
   const motorOn = !!state?.motorOn && !offline;
@@ -180,6 +182,7 @@ export default function TankScreen() {
           height={skySize.h}
           radius={28}
           fadeAt={0.55}
+          active={sceneActive}
           arc={{
             left: 24 + SUN_REACH,
             right: skySize.w - 24 - SUN_REACH,
@@ -195,6 +198,7 @@ export default function TankScreen() {
           pumping={motorOn}
           muted={offline || level == null}
           interactive
+          active={sceneActive}
           accessibilityLabel={
             level == null
               ? t('tank.a11yUnknown')

@@ -18,9 +18,9 @@ import { SetupTankDiagram, type SetupMark } from '@/components/setup/SetupTankDi
 import { AppButton, FieldMessage, Muted, Stepper, SwitchRow, TextField } from '@/components/ui';
 import { useDeviceActions, useSelectedDevice } from '@/hooks/useDevices';
 import { useDeviceState } from '@/hooks/useDeviceState';
-import { useNow } from '@/hooks/useNow';
+import { useTimestampExpired } from '@/hooks/useNow';
 import { DEFAULT_CONFIG } from '@/lib/defaults';
-import { isOffline, levelFromDistance } from '@/lib/level';
+import { OFFLINE_AFTER_MS, levelFromDistance } from '@/lib/level';
 import {
   clampEmptyCm,
   clampFullCm,
@@ -99,7 +99,8 @@ export default function TankSetupScreen() {
       : selected.deviceId;
   const { state } = useDeviceState(deviceId);
   const { activateSetup } = useDeviceActions();
-  const now = useNow(1000);
+  const offlineExpired = useTimestampExpired(state?.updatedAt ?? null, OFFLINE_AFTER_MS);
+  const readingStale = useTimestampExpired(state?.updatedAt ?? null, READING_FRESH_MS);
 
   const [step, setStep] = useState<Step>('sensor');
   const [emptyCm, setEmptyCm] = useState<number | null>(null);
@@ -123,13 +124,9 @@ export default function TankSetupScreen() {
   const [failure, setFailure] = useState<string | null>(null);
   const flushCmRef = useRef<(() => number | null) | null>(null);
 
-  const offline = !state || isOffline(state, now);
+  const offline = !state || offlineExpired;
   const reading =
-    state &&
-    !offline &&
-    state.nodeOnline &&
-    state.distanceCm != null &&
-    now - state.updatedAt < READING_FRESH_MS
+    state && !offline && state.nodeOnline && state.distanceCm != null && !readingStale
       ? Math.round(state.distanceCm)
       : null;
 

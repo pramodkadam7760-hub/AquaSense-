@@ -17,7 +17,9 @@ import { applyStatus, useDeviceConfig } from '@/hooks/useDeviceConfig';
 import { useSelectedDevice } from '@/hooks/useDevices';
 import { useDeviceState } from '@/hooks/useDeviceState';
 import { useNow } from '@/hooks/useNow';
+import { useSceneActive } from '@/hooks/useSceneActive';
 import { levelFromDistance } from '@/lib/level';
+import { serverNow } from '@/lib/serverTime';
 import { formatDateTimeIst } from '@/lib/time';
 import { validateConfigPatch, type FieldErrors } from '@/lib/validation';
 import { ServiceError, errorCode } from '@/services';
@@ -126,7 +128,8 @@ function AdvancedSettingsInner() {
   const { t, i18n } = useTranslation();
   const { colors, typography } = useTheme();
   const [showDiag, setShowDiag] = useState(false);
-  const now = useNow(showDiag ? 1000 : 15_000);
+  const sceneActive = useSceneActive();
+  const now = useNow(15_000, sceneActive);
   const { deviceId } = useSelectedDevice();
   const { state } = useDeviceState(deviceId);
   const { config, save } = useDeviceConfig(deviceId);
@@ -191,7 +194,7 @@ function AdvancedSettingsInner() {
     if (Object.keys(errs).length) return;
     setSaving(true);
     try {
-      const at = Date.now();
+      const at = serverNow();
       await save(patch);
       setSavedAt(at);
       setDraft(null);

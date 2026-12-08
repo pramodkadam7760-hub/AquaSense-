@@ -136,20 +136,38 @@ export interface LevelPoint {
 }
 
 /**
- * Tank level readings for one IST day, oldest first: every event that carries a level
- * (pump start/stop record the level at that moment), plus the live level at `now` for today.
+ * Tank level readings for one IST day, oldest first: combines pump events (start/stop carry the
+ * exact level at that moment), hourly `/levels` readings (for drawdown curves and zero-fill days),
+ * and the live level at `now` for today.
  */
 export function levelPointsForDay(
   events: DeviceEvent[],
   dayStart: number,
   now: number,
   liveLevel: number | null,
+  dayHours?: Record<number, number>,
 ): LevelPoint[] {
   const dayEnd = addDays(dayStart, 1);
-  const pts: LevelPoint[] = events
+  const eventPts: LevelPoint[] = events
     .filter((e) => e.at >= dayStart && e.at < dayEnd && e.levelPct != null)
-    .map((e) => ({ at: e.at, pct: e.levelPct as number }))
-    .sort((a, b) => a.at - b.at);
+    .map((e) => ({ at: e.at, pct: e.levelPct as number }));
+  const pts: LevelPoint[] = [...eventPts];
+
+  if (dayHours) {
+    const HOUR_MS = 3_600_000;
+    const DEDUP_MS = 10 * 60_000;
+    for (const [hStr, pct] of Object.entries(dayHours)) {
+      const h = Number(hStr);
+      if (!Number.isInteger(h) || h < 0 || h > 23) continue;
+      if (typeof pct !== 'number' || !Number.isFinite(pct)) continue;
+      const at = dayStart + h * HOUR_MS;
+      if (at >= dayEnd || at > now) continue;
+      if (eventPts.some((e) => Math.abs(e.at - at) <= DEDUP_MS)) continue;
+      pts.push({ at, pct });
+    }
+  }
+
+  pts.sort((a, b) => a.at - b.at);
   if (liveLevel != null && now >= dayStart && now < dayEnd) pts.push({ at: now, pct: liveLevel });
   return pts;
 }

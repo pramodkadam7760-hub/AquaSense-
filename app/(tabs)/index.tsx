@@ -43,14 +43,23 @@ import { useSelectedDevice } from '@/hooks/useDevices';
 import { useDeviceState } from '@/hooks/useDeviceState';
 import { useHeaderGradient } from '@/hooks/useHeaderGradient';
 import { useLevelLog } from '@/hooks/useLevelLog';
-import { useNow } from '@/hooks/useNow';
+import { useNow, useTimestampExpired } from '@/hooks/useNow';
+import { useSceneActive } from '@/hooks/useSceneActive';
 import { useSchedules } from '@/hooks/useSchedules';
 import { useAppStore } from '@/store/appStore';
 import { DEFAULT_CONFIG } from '@/lib/defaults';
 import { formatAgo } from '@/lib/format';
 import { forecastLevelTime, hourlyUseRates } from '@/lib/insights';
-import { batteryPct, isOffline, levelBand, litres, loraBars, wifiBars } from '@/lib/level';
+import {
+  OFFLINE_AFTER_MS,
+  batteryPct,
+  levelBand,
+  litres,
+  loraBars,
+  wifiBars,
+} from '@/lib/level';
 import { nextFill } from '@/lib/scheduleText';
+import { serverNow } from '@/lib/serverTime';
 import { addDays, formatTimeIst, istParts, istStartOfDay } from '@/lib/time';
 import { showToast } from '@/store/toastStore';
 import { font, useTheme } from '@/theme';
@@ -75,14 +84,19 @@ function homeArc(panelW: number) {
   };
 }
 
-function UpdatedAgoText({ updatedAt }: { updatedAt: number }) {
+function UpdatedAgoText({ updatedAt, active }: { updatedAt: number; active: boolean }) {
   const { t } = useTranslation();
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => serverNow());
   const recent = now - updatedAt < 60_000;
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), recent ? 1000 : 15_000);
-    return () => clearInterval(id);
-  }, [recent]);
+    if (!active) return;
+    const snap = setTimeout(() => setNow(serverNow()), 0);
+    const id = setInterval(() => setNow(serverNow()), recent ? 1000 : 15_000);
+    return () => {
+      clearTimeout(snap);
+      clearInterval(id);
+    };
+  }, [recent, active]);
   return <>{` · ${t('chips.updated', { ago: formatAgo(t, updatedAt, now) })}`}</>;
 }
 
@@ -92,7 +106,8 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const windowWidth = useWindowDimensions().width;
   const tabBar = useContext(BottomTabBarHeightContext) ?? 0;
-  const now = useNow(15_000);
+  const sceneActive = useSceneActive();
+  const now = useNow(60_000, sceneActive);
   const panelW = windowWidth - 32;
   // Leave room for the floating stat chips on narrow phones.
   const tankWidth = Math.min(TANK_MAX_W, panelW * 0.48);
@@ -117,7 +132,7 @@ export default function HomeScreen() {
     [levelLog, hourNow],
   );
 
-  const offline = isOffline(state, now);
+  const offline = useTimestampExpired(state?.updatedAt ?? null, OFFLINE_AFTER_MS);
   const level = state?.levelPct ?? null;
   const motorOn = !!state?.motorOn && !offline;
 
@@ -271,13 +286,19 @@ export default function HomeScreen() {
             <View style={[styles.dot, { backgroundColor: live.color }]} />
             <Text style={[typography.body, { color: colors.textOnBlueSoft }]}>
               {live.label}
-              {state ? <UpdatedAgoText updatedAt={state.updatedAt} /> : null}
+              {state ? <UpdatedAgoText updatedAt={state.updatedAt} active={sceneActive} /> : null}
             </Text>
           </View>
 
           {/* tank panel — tap: ripple, then the Tank screen */}
           <GlassCard style={styles.panel} radius={30} padded={false} enter={0}>
-            <SkyScene width={panelW} height={PANEL_H} arc={homeArc(panelW)} radius={30} />
+            <SkyScene
+              width={panelW}
+              height={PANEL_H}
+              arc={homeArc(panelW)}
+              radius={30}
+              active={sceneActive}
+            />
             <FlatTank
               level={level}
               width={tankWidth}
@@ -286,6 +307,7 @@ export default function HomeScreen() {
               pumping={motorOn}
               muted={offline || level == null}
               interactive
+              active={sceneActive}
               onPress={() => router.push('/tank')}
               accessibilityLabel={tankA11y}
               accessibilityHint={t('home.openTank')}

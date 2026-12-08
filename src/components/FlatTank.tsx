@@ -35,7 +35,7 @@ import Svg, {
 } from 'react-native-svg';
 
 import { useLoop } from '@/hooks/useLoop';
-import { useTilt } from '@/hooks/useTilt';
+import { GravityDriver } from '@/hooks/useTilt';
 import { useTheme } from '@/theme';
 import { levelY } from '@/lib/flatTankGeometry';
 
@@ -158,6 +158,7 @@ export const FlatTank = memo(function FlatTank({
   pumping = false,
   muted = false,
   interactive = false,
+  active = true,
   onPress,
   style,
   accessibilityLabel,
@@ -175,6 +176,8 @@ export const FlatTank = memo(function FlatTank({
   muted?: boolean;
   /** Big tank: sloshes with phone tilt and ripples when tapped. */
   interactive?: boolean;
+  /** False when the screen is unfocused or backgrounded: pauses wave loops and gravity sensor. */
+  active?: boolean;
   /** Called just after the tap ripple (e.g. open the Tank screen). */
   onPress?: () => void;
   style?: StyleProp<ViewStyle>;
@@ -189,21 +192,28 @@ export const FlatTank = memo(function FlatTank({
   const showFlow = pumping && !muted;
   const low = level != null && startPct != null && level < startPct && !muted;
   const lv = useSharedValue(level ?? 0);
-  const wave1 = useLoop(pumping ? 1600 : 3600, { active: !muted });
-  const wave2 = useLoop(pumping ? 2400 : 5200, { active: !muted });
-  const flow = useLoop(500, { active: showFlow });
-  const fizz = useLoop(2400, { active: showFlow });
-  const pulse = useLoop(900, { reverse: true, active: low });
-  const tilt = useTilt(interactive && !muted);
+  const wave1 = useLoop(pumping ? 1600 : 3600, { active: active && !muted });
+  const wave2 = useLoop(pumping ? 2400 : 5200, { active: active && !muted });
+  const flow = useLoop(500, { active: active && showFlow });
+  const fizz = useLoop(2400, { active: active && showFlow });
+  const pulse = useLoop(900, { reverse: true, active: active && low });
+  const tilt = useSharedValue(0);
+  const tiltOn = interactive && !muted && active && !reduce;
   const boost = useSharedValue(0);
   const ripple = useSharedValue(0);
   const rippleX = useSharedValue(STREAM_X);
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    if (!tiltOn) tilt.value = withTiming(0, { duration: 250 });
+  }, [tiltOn, tilt]);
+
+  useEffect(() => {
     if (level == null) return;
-    lv.value = withTiming(level, { duration: 1200, easing: Easing.out(Easing.cubic) });
-  }, [level, lv]);
+    lv.value = active
+      ? withTiming(level, { duration: 1200, easing: Easing.out(Easing.cubic) })
+      : level;
+  }, [level, lv, active]);
   useEffect(
     () => () => {
       if (pressTimer.current) clearTimeout(pressTimer.current);
@@ -409,6 +419,7 @@ export const FlatTank = memo(function FlatTank({
         accessibilityLabel={accessibilityLabel}
         accessibilityHint={accessibilityHint}
       >
+        {tiltOn && <GravityDriver angle={tilt} />}
         {svg}
       </Pressable>
     );
@@ -421,6 +432,7 @@ export const FlatTank = memo(function FlatTank({
       accessibilityLabel={accessibilityLabel}
       pointerEvents="none"
     >
+      {tiltOn && <GravityDriver angle={tilt} />}
       {svg}
     </View>
   );

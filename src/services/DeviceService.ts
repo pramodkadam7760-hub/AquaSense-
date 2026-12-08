@@ -70,6 +70,9 @@ export interface DeviceService {
 
   /** Whether this phone is connected to the backend (false = showing cached data). */
   subscribeConnection(cb: (online: boolean) => void): Unsubscribe;
+
+  /** Estimated offset between server time and device clock in ms (`serverTime - Date.now()`). */
+  subscribeServerTimeOffset(cb: (offsetMs: number) => void): Unsubscribe;
 }
 
 /**
