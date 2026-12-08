@@ -155,6 +155,7 @@ class OtaSink : public Stream {
   size_t done = 0;
   bool pumpStarted = false, tooBig = false;
   size_t write(const uint8_t* data, size_t n) override {
+    cloudHeartbeatMs = millis();
     if (!otaPumpIdle()) { pumpStarted = true; return 0; }
     if (done + n > total_) { tooBig = true; return 0; }
     size_t w = Update.write(const_cast<uint8_t*>(data), n);

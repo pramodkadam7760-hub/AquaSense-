@@ -141,6 +141,8 @@ static volatile bool  cloudRebootWanted = false;     // core 1 -> core 1 once an
 static volatile uint32_t cloudRebootAtMs = 0;
 static const char* volatile cloudStatusText = "not provisioned";
 static volatile bool  cloudEverConnected = false;    // reached Firebase since boot (OTA keeps the update)
+static volatile uint32_t cloudHeartbeatMs = 0;       // core 0 liveness stamp (checked on core 1)
+#define CLOUD_STALL_RESTART_MS 180000UL              // restart if core 0 stalls 3 min (only when pump OFF)
 
 // Firmware update state (ota_update.h). Written by core 0, shown in the app through `state.ota`.
 static const char* volatile otaStatus = nullptr;     // downloading|installing|restarting|failed|up_to_date
@@ -288,7 +290,7 @@ void cloudSettingsChanged() {
   prefs.putUChar("cfgDirty", 1);
   cloudDirty = true;
   cloudPublishWanted = true;
-  cloudAdminGen++;
+  cloudAdminGen = cloudAdminGen + 1;
   cloudAdminPublishWanted = true;
 }
 
@@ -527,6 +529,17 @@ void cloudService() {
     delay(100);
     ESP.restart();
   }
+  uint32_t hb = cloudHeartbeatMs;
+  if (cloudProject && hb != 0 && (uint32_t)(millis() - hb) >= CLOUD_STALL_RESTART_MS &&
+      !relayOn && state != State::RUNNING) {
+    prefs.putUChar("filling", 0);
+    prefs.putUChar("fstart", 0);
+    LOG("[CLOUD] Network task stalled for %lu s - restarting controller",
+        (unsigned long)(CLOUD_STALL_RESTART_MS / 1000UL));
+    Serial.flush();
+    delay(100);
+    ESP.restart();
+  }
 }
 
 // `provision <id> <hotspot> dev|prod <password>`: the controller's Firebase login.
@@ -578,7 +591,8 @@ static String cloudPath(const char* sub) {
 // When reusing a keep-alive HTTPS client, Firebase can close the idle socket (~55-60 s);
 // if that write fails, drop the stale socket and retry once immediately on a fresh TLS session.
 static int cloudRequest(WiFiClientSecure& client, bool keepOpen, const char* method,
-                        const String& url, const String& body, String* response = nullptr) {
+                        const String& url, const String& body, String* response = nullptr,
+                        String* etag = nullptr) {
   for (int attempt = 0; attempt < 2; attempt++) {
     bool reused = keepOpen && client.connected();
     HTTPClient http;
@@ -589,9 +603,20 @@ static int cloudRequest(WiFiClientSecure& client, bool keepOpen, const char* met
       if (keepOpen) client.stop();
       return -1;
     }
+    bool useEtag = etag != nullptr && strcmp(method, "GET") == 0;
+    if (useEtag) {
+      static const char* etagHdrs[] = { "ETag" };
+      http.collectHeaders(etagHdrs, 1);
+      if (etag->length()) http.addHeader("If-None-Match", *etag);
+      else http.addHeader("X-Firebase-ETag", "true");
+    }
     if (body.length()) http.addHeader("Content-Type", "application/json");
     int code = http.sendRequest(method, (uint8_t*)body.c_str(), body.length());
     if (response) response->clear();
+    if (useEtag && code == 200) {
+      String nextEtag = http.header("ETag");
+      if (nextEtag.length()) *etag = nextEtag;
+    }
     if (code > 0 && code != 204 && code != 205 && code != 304 && strcmp(method, "HEAD") != 0) {
       int len = http.getSize();
       if (len > 0 || (len < 0 && response != nullptr)) {
@@ -617,6 +642,12 @@ static int cloudDb(const char* method, const char* sub, const String& body, Stri
   String url = cloudPath(sub);
   if (response == nullptr && strcmp(method, "GET") != 0) url += "&print=silent";
   return cloudRequest(cloudDbClient, true, method, url, body, response);
+}
+
+static int cloudDbGet(const char* sub, String* response, String* etag, const char* extraQuery = nullptr) {
+  String url = cloudPath(sub);
+  if (extraQuery && extraQuery[0]) url += extraQuery;
+  return cloudRequest(cloudDbClient, true, "GET", url, "", response, etag);
 }
 
 static bool cloudSignIn() {
@@ -857,6 +888,12 @@ static bool cloudSettingsDiffer(const CloudSettings& a, const CloudSettings& b) 
 // Sends the controller's settings to the app. A controller that is not set up yet (or was reset
 // with `factory`) has only factory defaults: it removes its settings from the app instead, so the
 // app shows "waiting for the controller's settings" rather than numbers that are not real.
+static String   cloudConfigEtag;
+static String   cloudAdminEtag;
+static String   cloudSchedEtag;
+static String   cloudCmdEtag;
+static uint32_t cloudCmdTidyAtMs = 0;
+
 static bool cloudPublishSettings() {
   CloudSettings l;
   bool set;
@@ -887,6 +924,7 @@ static bool cloudPublishSettings() {
   serializeJson(doc, body);
   int code = cloudDb("PUT", "/config", body);
   if (code <= 0 || code == 401 || code >= 500) { cloudPublishWanted = true; return false; }
+  cloudConfigEtag = "";
   if (!cloudOkCode(code)) LOG("[CLOUD] Settings outside the app's limits (HTTP %d) - not shown in the app", code);
   else LOG("[CLOUD] Controller settings sent to the app");
   if (wasDirty && !cloudPublishWanted) { cloudDirty = false; cloudDirtySent = true; }
@@ -895,7 +933,12 @@ static bool cloudPublishSettings() {
 
 static bool cloudFetchSettings() {
   String resp;
-  int code = cloudDb("GET", "/config", "", &resp);
+  int code = cloudDbGet("/config", &resp, &cloudConfigEtag);
+  if (code == 304) {
+    cloudConfigAtMs = millis();
+    cloudConfigFetched = true;
+    return true;
+  }
   if (code != 200) return code > 0 && code != 401 && code < 500;
   cloudConfigAtMs = millis();
   cloudConfigFetched = true;
@@ -974,6 +1017,7 @@ static bool cloudPublishAdminSettings() {
   serializeJson(doc, body);
   int code = cloudDb("PUT", "/adminConfig", body);
   if (code <= 0 || code == 401 || code >= 500) { cloudAdminPublishWanted = true; return false; }
+  cloudAdminEtag = "";
   if (cloudAdminGen == gen) cloudAdminPublishWanted = false;
   if (cloudOkCode(code)) LOG("[CLOUD] Installer settings sent to admin dashboard");
   else LOG("[CLOUD] Admin settings write failed (HTTP %d)", code);
@@ -982,9 +1026,15 @@ static bool cloudPublishAdminSettings() {
 
 static bool cloudFetchAdminSettings() {
   String resp;
-  int code = cloudDb("GET", "/adminConfig", "", &resp);
+  int code = cloudDbGet("/adminConfig", &resp, &cloudAdminEtag);
+  bool first = !cloudAdminFetched;
+  if (code == 304) {
+    cloudAdminAtMs = first ? millis() - 10000UL : millis();
+    cloudAdminFetched = true;
+    return true;
+  }
   if (code != 200) return code > 0 && code != 401 && code < 500;
-  cloudAdminAtMs = millis();
+  cloudAdminAtMs = first ? millis() - 10000UL : millis();
   cloudAdminFetched = true;
   JsonDocument doc;
   if (deserializeJson(doc, resp) || doc.isNull()) return cloudPublishAdminSettings();
@@ -1049,9 +1099,15 @@ static void cloudAddDay(uint8_t& mask, JsonVariantConst d) {
 // Nothing there (no schedules, or the tank was removed from the account) = an empty list.
 static bool cloudFetchSchedules() {
   String resp;
-  int code = cloudDb("GET", "/schedules", "", &resp);
+  int code = cloudDbGet("/schedules", &resp, &cloudSchedEtag);
+  bool first = !cloudSchedFetched;
+  if (code == 304) {
+    cloudSchedAtMs = first ? millis() - 20000UL : millis();
+    cloudSchedFetched = true;
+    return true;
+  }
   if (code != 200) return code > 0 && code != 401 && code < 500;
-  cloudSchedAtMs = millis();
+  cloudSchedAtMs = first ? millis() - 20000UL : millis();
   cloudSchedFetched = true;
   JsonDocument doc;
   if (deserializeJson(doc, resp)) return true;
@@ -1107,7 +1163,19 @@ static bool cloudAlreadyHandled(const char* id) {
   return false;
 }
 
-// One command entry from the stream. Old answered ones are tidied away when the stream opens.
+static void cloudMarkHandled(const char* id) {
+  if (cloudAlreadyHandled(id)) return;
+  strlcpy(cloudHandled[cloudHandledNext], id, 32);
+  cloudHandledNext = (cloudHandledNext + 1) % 8;
+}
+
+static bool cloudAnswerAndMark(const char* id, const char* status, const char* reason) {
+  bool ok = cloudAnswer(id, status, reason);
+  if (ok) cloudMarkHandled(id);
+  return ok;
+}
+
+// One command entry from REST polling. Old answered ones are tidied away after CLOUD_CLEANUP_AGE_MS.
 static bool cloudExamine(const char* id, JsonVariantConst cmd, bool tidy) {
   if (!cmd.is<JsonObjectConst>() || strlen(id) == 0 || strlen(id) >= 32) return true;
   const char* status = cmd["status"] | "";
@@ -1117,15 +1185,14 @@ static bool cloudExamine(const char* id, JsonVariantConst cmd, bool tidy) {
       String sub = String("/commands/") + id;
       int code = cloudDb("DELETE", sub.c_str(), "");
       if (code <= 0 || code == 401) return false;
+      cloudCmdEtag = "";
     }
     return true;
   }
   if (cloudAlreadyHandled(id)) return true;
-  strlcpy(cloudHandled[cloudHandledNext], id, 32);
-  cloudHandledNext = (cloudHandledNext + 1) % 8;
   if (cloudHaveTime && cloudNow() - at > (int64_t)CLOUD_COMMAND_MAX_AGE_MS) {
     LOG("[CLOUD] Command %s is too old - expired", id);
-    return cloudAnswer(id, "expired", nullptr);
+    return cloudAnswerAndMark(id, "expired", nullptr);
   }
   const char* name = cmd["cmd"] | "";
   CloudCommand c = {};
@@ -1137,7 +1204,7 @@ static bool cloudExamine(const char* id, JsonVariantConst cmd, bool tidy) {
   else if (!strcmp(name, "update_firmware")) c.cmd = CloudCmd::UPDATE_FIRMWARE;
   else if (!strcmp(name, "sync_config")) {
     cloudConfigSyncNow = true;
-    return cloudAnswer(id, "done", nullptr);
+    return cloudAnswerAndMark(id, "done", nullptr);
   }
   else if (!strcmp(name, "calib_full"))  c.cmd = CloudCmd::CALIB_FULL;
   else if (!strcmp(name, "calib_empty")) c.cmd = CloudCmd::CALIB_EMPTY;
@@ -1149,13 +1216,14 @@ static bool cloudExamine(const char* id, JsonVariantConst cmd, bool tidy) {
   else if (!strcmp(name, "reboot"))      c.cmd = CloudCmd::REBOOT;
   else if (!strcmp(name, "activate")) {
     JsonVariantConst t = cmd["settings"];
-    if (!t.is<JsonObjectConst>()) return cloudAnswer(id, "rejected", "invalid_settings");
+    if (!t.is<JsonObjectConst>()) return cloudAnswerAndMark(id, "rejected", "invalid_settings");
     c.cmd = CloudCmd::ACTIVATE;
     c.setup = { t["emptyCm"] | NAN, t["fullCm"] | NAN, t["fillMin"] | NAN,
                 t["startPct"] | -1, t["stopPct"] | -1, t["autoRefill"] | false };
   }
-  else return cloudAnswer(id, "rejected", nullptr);
-  if (xQueueSend(cloudCommands, &c, 0) != pdTRUE) return cloudAnswer(id, "rejected", "fault");
+  else return cloudAnswerAndMark(id, "rejected", nullptr);
+  if (xQueueSend(cloudCommands, &c, 0) != pdTRUE) return cloudAnswerAndMark(id, "rejected", "fault");
+  cloudMarkHandled(id);
   return true;
 }
 
@@ -1164,23 +1232,38 @@ static bool cloudServiceCommandsRest() {
   if (cloudCmdPollAtMs && millis() - cloudCmdPollAtMs < CLOUD_CMD_REST_POLL_MS) return true;
   cloudCmdPollAtMs = millis();
 
+  if (cloudCmdTidyAtMs && (int32_t)(millis() - cloudCmdTidyAtMs) >= 0) {
+    cloudCmdTidyAtMs = 0;
+    cloudCmdEtag = "";
+  }
+
   String resp;
-  int code = cloudDb("GET", "/commands", "", &resp);
+  int code = cloudDbGet("/commands", &resp, &cloudCmdEtag, "&orderBy=%22at%22&limitToLast=20");
+  if (code == 304) return true;
   if (code <= 0 || code == 401 || code >= 500) return false;
-  if (code != 200 || resp == "null" || !resp.length()) return true;
+  if (code != 200 || resp == "null" || !resp.length()) {
+    cloudCmdTidyAtMs = 0;
+    return true;
+  }
 
   JsonDocument doc;
   if (deserializeJson(doc, resp) || !doc.is<JsonObjectConst>()) return true;
-  bool didTidy = false;
-  for (JsonPairConst kv : doc.as<JsonObjectConst>()) {
+  JsonObjectConst obj = doc.as<JsonObjectConst>();
+  int maxTidy = obj.size() > 8 ? 4 : 1;
+  int tidied = 0;
+  bool hasYoungAnswered = false;
+  for (JsonPairConst kv : obj) {
     const char* st = kv.value()["status"] | "";
     int64_t at = kv.value()["at"] | (int64_t)0;
-    bool allowTidy = !didTidy && strcmp(st, "pending") != 0 && cloudHaveTime && at > 0 &&
-                     cloudNow() - at > (int64_t)CLOUD_CLEANUP_AGE_MS;
-    if (allowTidy) didTidy = true;
+    bool isAnswered = strcmp(st, "pending") != 0 && cloudHaveTime && at > 0;
+    bool oldEnough = isAnswered && cloudNow() - at > (int64_t)CLOUD_CLEANUP_AGE_MS;
+    if (isAnswered && !oldEnough) hasYoungAnswered = true;
+    bool allowTidy = oldEnough && tidied < maxTidy;
+    if (allowTidy) tidied++;
     if (!cloudExamine(kv.key().c_str(), kv.value(), allowTidy)) return false;
     if (!cloudFlushUrgentState()) return false;
   }
+  if (hasYoungAnswered && !cloudCmdTidyAtMs) cloudCmdTidyAtMs = millis() + CLOUD_CLEANUP_AGE_MS + 5000UL;
   return true;
 }
 
@@ -1204,12 +1287,18 @@ static bool cloudStep() {
     cloudConfigFetched = false;      // and compare settings right away
     cloudAdminFetched = false;       // and installer/dry-run settings right away
     cloudSchedFetched = false;       // and schedules
+    cloudConfigEtag = "";
+    cloudAdminEtag = "";
+    cloudSchedEtag = "";
+    cloudCmdEtag = "";
     cloudFreshLogin = false;
   }
   if (cloudConfigSyncNow) {
     cloudConfigSyncNow = false;
     cloudConfigFetched = false;
     cloudAdminFetched = false;
+    cloudConfigEtag = "";
+    cloudAdminEtag = "";
   }
   if (!cloudServiceState()) return false;
   cloudStatusText = "connected";
@@ -1254,6 +1343,7 @@ static void cloudTask(void*) {
   uint32_t retryAt = 0, lastAttemptAt = 0, backoff = CLOUD_RETRY_MIN_MS;
   bool wasConnected = false;
   for (;;) {
+    cloudHeartbeatMs = millis();
     vTaskDelay(pdMS_TO_TICKS(20));
     if (WiFi.status() != WL_CONNECTED) {
       if (wasConnected) { cloudDbClient.stop(); wasConnected = false; }

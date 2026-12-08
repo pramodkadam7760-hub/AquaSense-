@@ -22,6 +22,7 @@ static SetupNetwork savedNetwork = {};
 static SetupNetwork pendingNetwork = {};
 static bool setupRoutesRegistered = false;
 static unsigned long wifiOfflineSince = 0;
+static uint8_t savedWifiChan = 1;
 
 static const char* wifiPassOrNull(const SetupNetwork& net) {
   return net.password[0] ? net.password : nullptr;
@@ -359,7 +360,7 @@ static void activateFromPhone() {
 static void openSetupHotspot(uint32_t durationMs = 15 * 60000UL) {
   if (!setupId.length() || !setupKey.length()) return;
   if (!(WiFi.getMode() & WIFI_AP)) WiFi.mode(WIFI_AP_STA);
-  int apChan = WiFi.status() == WL_CONNECTED ? WiFi.channel() : 1;
+  int apChan = WiFi.status() == WL_CONNECTED ? WiFi.channel() : (int)savedWifiChan;
   if (apChan < 1 || apChan > 13) apChan = 1;
   setupAp = WiFi.softAP(String("AquaSense-") + setupId.substring(4), setupKey, apChan, false, 1);
   if (!setupAp) return;
@@ -397,6 +398,8 @@ static void startPhoneSetup() {
   struct { char id[11]; char key[17]; } label = {};
   prefs.getBytes("phoneLabel", &label, sizeof(label));
   prefs.getBytes("homeWifi", &savedNetwork, sizeof(savedNetwork));
+  savedWifiChan = prefs.getUChar("wifiChan", 1);
+  if (savedWifiChan < 1 || savedWifiChan > 13) savedWifiChan = 1;
   WiFi.persistent(false);
   WiFi.setSleep(false);
   if (label.id[0] && label.key[0]) {
@@ -493,6 +496,13 @@ static void servicePhoneSetup() {
       wifiMessage = "Could not connect. Check the Wi-Fi name and password and try again.";
       wifiResult = "failed";
       LOG("[WIFI] Could not connect - check the Wi-Fi name and password (2.4 GHz only)");
+    }
+  }
+  if (WiFi.status() == WL_CONNECTED) {
+    int ch = WiFi.channel();
+    if (ch >= 1 && ch <= 13 && ch != savedWifiChan) {
+      savedWifiChan = (uint8_t)ch;
+      prefs.putUChar("wifiChan", savedWifiChan);
     }
   }
   if (!setupAp) {

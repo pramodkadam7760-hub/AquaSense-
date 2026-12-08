@@ -100,7 +100,7 @@
 // ============================================================================
 //  FIXED PRODUCT CONSTANTS
 // ============================================================================
-#define FW_VERSION              "1.9.12"
+#define FW_VERSION              "1.9.13"
 #define SENSOR_BLIND_ZONE_CM    20.0f     // AJ-SR04M cannot see closer than this
 #define START_CONFIRM_COUNT     2         // consecutive low readings before start
 #define STOP_CONFIRM_COUNT      2         // consecutive full readings before stop
@@ -115,6 +115,8 @@
 #define MODE_RX_CONTINUOUS_LORA 0x85
 #define REG_SYNC_WORD           0x39
 #define REG_IRQ_FLAGS           0x12
+#define REG_HOP_CHANNEL         0x1C
+#define HOP_CRC_ON_MASK         0x40
 #define IRQ_RX_DONE_MASK        0x40
 #define IRQ_TX_DONE_MASK        0x08
 #define EVENT_LOG_SIZE          30
@@ -218,6 +220,7 @@ unsigned long stateSinceMs     = 0;
 unsigned long motorStartMs     = 0;
 unsigned long motorStopMs      = 0;
 unsigned long lastPacketMs     = 0;
+unsigned long lastValidReadingMs = 0;
 bool          everHeardNode    = false;
 bool          nodeOfflineSent  = false;    // "Tank Node offline" sent to the app (once per outage)
 float         setupDistanceCm  = NAN;      // newest raw distance from the paired node (also invalid ones)
@@ -462,7 +465,8 @@ bool nodeOnline() {
   return everHeardNode && (millis() - lastPacketMs) < (unsigned long)cfg.nodeOfflineSec * 1000UL;
 }
 bool readingFresh() {
-  return everHeardNode && (millis() - lastPacketMs) < (unsigned long)cfg.linkTimeoutSec * 1000UL;
+  return everHeardNode && lastReadingValid && lastValidReadingMs != 0 &&
+         (millis() - lastValidReadingMs) < (unsigned long)cfg.linkTimeoutSec * 1000UL;
 }
 bool pairingOpen() {
   return pairUntil != 0 && (long)(pairUntil - millis()) > 0;
@@ -483,6 +487,7 @@ void resetSensorRuntime() {
   lastRssi = 0;
   lastSnr = 0;
   lastPacketMs = 0;
+  lastValidReadingMs = 0;
   lastReadingValid = false;
   lastLevelPct = NAN;
   lastDistanceCm = NAN;
@@ -533,6 +538,7 @@ void startMotor(const char* why) {
 void stopMotor(StopReason reason) {
   prefs.putUChar("filling", 0);         // a deliberate stop: nothing to resume
   prefs.putUChar("fstart", 0);
+  if (reason == StopReason::MANUAL || reason == StopReason::TANK_FULL) prefs.remove("swreset");
   resumePending = false;
   quickResume = false;
   if (relayOn) {
@@ -597,6 +603,7 @@ StartResult requestStart(const char* why) {
   bool canPendingStart = cfg.nodeId != 0 && (millis() - lastPacketMs) <= (unsigned long)PENDING_START_MAX_SEC * 1000UL;
   if (!nodeOnline() && (!canPendingStart || readingFresh())) return StartResult::NODE_OFFLINE;
   if (lastReadingValid && lastLevelPct >= cfg.stopPct) return StartResult::TANK_FULL;
+  if (nodeOnline() && !lastReadingValid)               return StartResult::LEVEL_UNKNOWN;
   if (!readingFresh()) {
     // Node is asleep (battery mode): start on its next report, which re-checks the level.
     pendingStart = true;
@@ -636,6 +643,7 @@ void onReading(float distanceCm) {
 
   lastDistanceCm = distanceCm;
   lastLevelPct = pct;
+  lastValidReadingMs = millis();
   lastReadingValid = true;
   badCount = 0;
   goodCount++;
@@ -925,6 +933,13 @@ void handlePacket(int size) {
   lastSnr = snr;
   lastBattMv = battMv > 0 ? (uint16_t)battMv : 0;     // 0 = no battery circuit fitted
   if (wasOffline) addEvent("Tank Node back online");
+  // A level older than the link timeout is stale. Forget it now, so a first "no echo" packet after
+  // an outage can never let the motor start on an old level: only a fresh good reading counts.
+  if (everHeardNode && pktGapMs >= (unsigned long)cfg.linkTimeoutSec * 1000UL && lastReadingValid) {
+    lastReadingValid = false;
+    lastLevelPct = NAN;
+    lowCount = fullCount = 0;
+  }
   if (nodeOfflineSent) { nodeOfflineSent = false; cloudEventSimple("node_online"); cloudPushSnapshot(); }
 
   bool lowNow = (flags & FLAG_LOW_BATT) != 0;
@@ -960,8 +975,13 @@ void handlePacket(int size) {
 
 void radioService() {
   if (radioReady && (readLoraReg(REG_IRQ_FLAGS) & IRQ_RX_DONE_MASK)) {
+    bool crcOn = (readLoraReg(REG_HOP_CHANNEL) & HOP_CRC_ON_MASK) != 0;
     int size = LoRa.parsePacket();
-    if (size) handlePacket(size);
+    if (size && crcOn) handlePacket(size);
+    else if (size) {
+      while (LoRa.available()) LoRa.read();
+      LOG("[RX] Dropped packet without hardware CRC");
+    }
     LoRa.receive();
   } else if (radioReady && readLoraReg(REG_OP_MODE) != MODE_RX_CONTINUOUS_LORA) {
     LoRa.receive();
