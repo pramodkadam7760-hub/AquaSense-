@@ -241,6 +241,7 @@
           ".write": "auth != null && !root.child('retiredControllers').child($deviceId).exists() && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid && !newData.exists()"
         },
         "commands": {
+          ".write": "auth != null && !root.child('retiredControllers').child($deviceId).exists() && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid && !newData.exists()",
           ".read": "(auth != null && root.child('devices').child($deviceId).child('info/ownerUid').val() === auth.uid) || (auth != null && root.child('devices').child($deviceId).child('members').child(auth.uid).exists()) || (auth != null && auth.uid === 'device_' + $deviceId)",
           ".indexOn": [
             "at"

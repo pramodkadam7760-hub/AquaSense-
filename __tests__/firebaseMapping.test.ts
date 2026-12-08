@@ -173,6 +173,25 @@ describe('claim / release updates', () => {
     expect(r['devices/AQS-0A1B2C/members']).toBeNull();
     expect(Object.keys(r)).not.toContain('devices/AQS-0A1B2C/config');
   });
+
+  it('every released path has a .write rule on it or an ancestor (else the whole update is denied)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rules = require('../database.rules.json').rules as Record<string, unknown>;
+    const hasWrite = (path: string): boolean => {
+      let node: Record<string, unknown> | undefined = rules;
+      for (const seg of path.split('/')) {
+        if (!node) return false;
+        if (typeof node['.write'] === 'string') return true;
+        const wildcard: string | undefined = Object.keys(node).find((k) => k.startsWith('$'));
+        node = (node[seg] ?? (wildcard ? node[wildcard] : undefined)) as
+          | Record<string, unknown>
+          | undefined;
+      }
+      return !!node && typeof node['.write'] === 'string';
+    };
+    const r = releaseUpdates('u1', 'AQS-0A1B2C', ['m1']);
+    for (const path of Object.keys(r)) expect([path, hasWrite(path)]).toEqual([path, true]);
+  });
 });
 
 describe('parseConfigForEdit', () => {

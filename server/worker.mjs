@@ -26,7 +26,11 @@ const OFFLINE_AFTER_MS = 180 * 1000;
 const OFFLINE_CHECK_MS = 20 * 1000;
 const RECEIPT_DELAY_MS = 15_000;
 const FETCH_TIMEOUT_MS = 10_000;
-const EVENTS_RETENTION_DAYS = 35;
+// The app's Usage "Month" view compares the last 30 days with the 30 before (61 days loaded).
+const EVENTS_RETENTION_DAYS = 65;
+// Controllers ignore commands older than 60 s, so day-old ones are dead weight that an offline
+// controller would otherwise download in one go when it reconnects.
+const COMMANDS_RETENTION_MS = 24 * 60 * 60 * 1000;
 const EVENTS_PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
 const MAX_SEEN_EVENT_IDS = 10_000;
 
@@ -231,26 +235,30 @@ async function listDeviceIds() {
   return value && typeof value === 'object' ? Object.keys(value) : [];
 }
 
+async function pruneChildrenOlderThan(path, cutoff) {
+  const oldSnap = await db.ref(path).orderByChild('at').endAt(cutoff).limitToFirst(500).once('value');
+  const val = oldSnap.val();
+  if (!val || typeof val !== 'object') return;
+  const removals = {};
+  for (const key of Object.keys(val)) removals[key] = null;
+  if (Object.keys(removals).length > 0) await db.ref(path).update(removals);
+}
+
 async function pruneOldEvents(deviceIds) {
   const now = Date.now();
   if (now - lastPrunedAt < EVENTS_PRUNE_EVERY_MS) return;
   lastPrunedAt = now;
-  const cutoff = now - EVENTS_RETENTION_DAYS * 86400_000;
+  const eventsCutoff = now - EVENTS_RETENTION_DAYS * 86400_000;
+  const commandsCutoff = now - COMMANDS_RETENTION_MS;
   for (const deviceId of deviceIds) {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(deviceId)) continue;
-    const oldSnap = await db
-      .ref(`devices/${deviceId}/events`)
-      .orderByChild('at')
-      .endAt(cutoff)
-      .limitToFirst(500)
-      .once('value');
-    const val = oldSnap.val();
-    if (!val || typeof val !== 'object') continue;
-    const removals = {};
-    for (const key of Object.keys(val)) removals[key] = null;
-    if (Object.keys(removals).length > 0) {
-      await db.ref(`devices/${deviceId}/events`).update(removals);
-    }
+    // One device failing must not stop the rest.
+    await pruneChildrenOlderThan(`devices/${deviceId}/events`, eventsCutoff).catch((e) =>
+      console.warn(`[prune] events ${deviceId}: ${e?.message ?? e}`),
+    );
+    await pruneChildrenOlderThan(`devices/${deviceId}/commands`, commandsCutoff).catch((e) =>
+      console.warn(`[prune] commands ${deviceId}: ${e?.message ?? e}`),
+    );
   }
 }
 

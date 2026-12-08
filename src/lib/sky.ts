@@ -1,11 +1,25 @@
 // Where the sun (day) or moon (night) sits on the little sky above the tank (spec 8C).
-// India time: the sun rises at 06:00 and sets at 18:30 (a fixed, all-India average); the moon
-// crosses the same arc during the night. Pure functions, unit-tested.
+// India time: the sun is up from 05:00 to 19:00 so it always matches the sky colours (morning,
+// day, evening); the moon crosses the same arc during the night. Pure functions, unit-tested.
+import type { DayPart } from '@/theme';
 import { istParts } from './time';
 
-export const SUNRISE_MIN = 6 * 60;
-export const SUNSET_MIN = 18 * 60 + 30;
+export const SUNRISE_MIN = 5 * 60;
+export const SUNSET_MIN = 19 * 60;
 const DAY_MIN = 24 * 60;
+
+/**
+ * Part of the day in India time: 5–10 morning, 10–17 day, 17–19 evening, else night.
+ * Night starts exactly at sunset and ends at sunrise, so the sun is never drawn on a night sky
+ * and the moon never on a day sky.
+ */
+export function dayPart(now: number): DayPart {
+  const m = istParts(now).minute;
+  if (m < SUNRISE_MIN || m >= SUNSET_MIN) return 'night';
+  if (m < 10 * 60) return 'morning';
+  if (m < 17 * 60) return 'day';
+  return 'evening';
+}
 
 export interface SkyBody {
   kind: 'sun' | 'moon';

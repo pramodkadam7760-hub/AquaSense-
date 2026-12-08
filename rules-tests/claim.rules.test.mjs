@@ -60,15 +60,20 @@ const claim = (uid, code, id = DEV) => ({
   [`devices/${id}/public/claimed`]: true,
   [`users/${uid}/devices/${id}`]: true,
 });
+// Must stay identical to releaseUpdates() in src/services/firebaseMapping.ts.
 const release = (uid, id = DEV) => ({
   [`devices/${id}/info/ownerUid`]: null,
   [`devices/${id}/info/claimedAt`]: null,
   [`devices/${id}/info/pumpWatts`]: null,
   [`devices/${id}/info/pricePaise`]: null,
   [`devices/${id}/claim/${uid}`]: null,
+  [`devices/${id}/shareInvite`]: null,
+  [`devices/${id}/members`]: null,
   [`devices/${id}/public/claimed`]: false,
   [`devices/${id}/schedules`]: null,
+  [`devices/${id}/commands`]: null,
   [`devices/${id}/events`]: null,
+  [`devices/${id}/levels`]: null,
   [`users/${uid}/devices/${id}`]: null,
 });
 
@@ -220,12 +225,24 @@ describe('releasing', () => {
   it('a non-owner cannot release', async () => {
     assert.equal((await update('carol', release('carol'))).ok, false);
   });
+  it('a non-owner cannot wipe the command queue', async () => {
+    await set('owner', `devices/${DEV}/commands/c1`, {
+      cmd: 'motor_off',
+      by: 'bob',
+      at: 1,
+      status: 'done',
+    });
+    assert.equal((await set('carol', `devices/${DEV}/commands`, null)).ok, false);
+  });
   it('the owner releases: ownership, link, schedules and history are cleared', async () => {
+    await set('owner', `devices/${DEV}/levels/2026-01-01/00`, 50);
     const r = await update('bob', release('bob'));
     assert.ok(r.ok, JSON.stringify(r.val));
     assert.equal((await get('owner', `devices/${DEV}/info/ownerUid`)).val, null);
     assert.equal((await get('owner', `devices/${DEV}/public/claimed`)).val, false);
     assert.equal((await get('owner', `devices/${DEV}/events`)).val, null);
+    assert.equal((await get('owner', `devices/${DEV}/commands`)).val, null);
+    assert.equal((await get('owner', `devices/${DEV}/levels`)).val, null);
     assert.equal((await get('owner', `devices/${DEV}/info/pumpWatts`)).val, null);
     assert.equal((await get('owner', `devices/${DEV}/info/pricePaise`)).val, null);
     assert.equal((await get('owner', `users/bob/devices/${DEV}`)).val, null);
