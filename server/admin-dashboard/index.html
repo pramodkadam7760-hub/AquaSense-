@@ -1180,7 +1180,11 @@
       async function openLogs(deviceId, preserveTab = false) {
         selectedDeviceId = deviceId;
         selectedLogs = null;
-        if (!preserveTab) activeLogTab = 'events';
+        if (!preserveTab) {
+          activeLogTab = 'events';
+          $('pair-node-id').value = '';
+          $('cmd-notice').textContent = '';
+        }
         logPageSize = 100;
         const device = devices.find((d) => d.id === deviceId);
         const ownerLine = device?.owner ? ` · Owner: ${ownerSummary(device.owner)}` : '';
@@ -1352,6 +1356,7 @@
                 : 'Firmware update started — controller will briefly show offline while restarting into the new version.')
               : `${commandLabel(cmd)}: done.`;
             setNotice(msg, false, $('cmd-notice'));
+            if (cmd === 'pair_id') $('pair-node-id').value = '';
             setTimeout(() => {
               if (selectedDeviceId) void openLogs(selectedDeviceId, true);
               void loadDevices();
@@ -1404,8 +1409,8 @@
       });
       $('pair-id-btn').addEventListener('click', () => {
         const nodeId = Number($('pair-node-id').value);
-        if (!Number.isInteger(nodeId) || nodeId <= 0) {
-          setNotice('Enter a valid Tank Node ID first.', true, $('cmd-notice'));
+        if (!Number.isInteger(nodeId) || nodeId <= 0 || nodeId > 16777215) {
+          setNotice('Enter a valid Tank Node ID (1 to 16777215) first.', true, $('cmd-notice'));
           return;
         }
         void runAdminCommand('pair_id', { nodeId });
