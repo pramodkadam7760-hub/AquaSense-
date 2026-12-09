@@ -1238,10 +1238,11 @@ static bool cloudServiceCommandsRest() {
   }
 
   String resp;
-  int code = cloudDbGet("/commands", &resp, &cloudCmdEtag, "&orderBy=%22at%22&limitToLast=20");
+  int code = cloudDbGet("/commands", &resp, &cloudCmdEtag);
   if (code == 304) return true;
   if (code <= 0 || code == 401 || code >= 500) return false;
   if (code != 200 || resp == "null" || !resp.length()) {
+    if (code != 200) LOG("[CLOUD] commands poll HTTP %d", code);
     cloudCmdTidyAtMs = 0;
     return true;
   }
